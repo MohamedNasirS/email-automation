@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock3,
   Download,
+  FileText,
   Headset,
   Loader2,
   Minus,
@@ -22,6 +23,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Send,
   Smartphone,
   TriangleAlert,
   X,
@@ -29,17 +31,22 @@ import {
 } from "lucide-react";
 
 import CallLink from "@/components/CallLink";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import DatePicker from "@/components/ui/DatePicker";
 import Select from "@/components/ui/Select";
 import {
   callLogCsvUrl,
   callRecordingUrl,
+  callReportPdfUrl,
   getCallAnalyticsAPI,
   getCallLogAPI,
+  getCallReportRecipientAPI,
+  sendCallReportAPI,
   type CallAnalytics,
   type CallDirection,
   type CallLogFilters,
   type CallLogRow,
+  type CallReportRecipient,
   type CallSeriesSlot,
   type CallStaffRow,
   type CallStatus,
@@ -53,15 +60,17 @@ import styles from "./CallTracking.module.css";
  *
  * One date range and one person filter drive the whole page, the call log
  * included, so every number on it answers the same question. "Picked" is a
- * call that connected (any talk time at all); "not picked" is everything
- * else, split into why: an outgoing call that rang out, an incoming call
- * nobody answered, or one declined on the handset. The definitions live in
- * `app/call_analytics.py`; this screen only draws them.
+ * call that connected (any talk time at all). "Talked later" is a missed call
+ * whose caller the team has talked to since, so it is no longer missed. "Not
+ * picked" is everything else, split into why: an outgoing call that rang out,
+ * an incoming call nobody answered, or one declined on the handset. The
+ * definitions live in `app/call_analytics.py`; this screen only draws them.
  */
 
 interface CallTrackingScreenProps {
   /** Open a candidate's profile. Absent when there is nowhere to go. */
   onOpenCandidate?: (candidateId: string) => void;
+  onToast: (message: string, type?: "success" | "error" | "info") => void;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -358,7 +367,7 @@ function CallsChart({
         viewBox={`0 0 ${width} ${HEIGHT}`}
         role="img"
         tabIndex={0}
-        aria-label={`Calls by ${granularity}: picked and not picked. Use the arrow keys to read each ${granularity}.`}
+        aria-label={`Calls by ${granularity}: picked, talked later and not picked. Use the arrow keys to read each ${granularity}.`}
         onKeyDown={move}
         onFocus={() => setActive((current) => current ?? Math.max(0, series.findLastIndex((slot) => slot.calls > 0)))}
         onBlur={() => setActive(null)}
@@ -375,9 +384,12 @@ function CallsChart({
           const center = LEFT + band * (index + 0.5);
           const x = center - barWidth / 2;
           const pickedHeight = (slot.picked / ceiling) * innerHeight;
+          const laterHeight = (slot.talked_later / ceiling) * innerHeight;
           const missedHeight = (slot.not_picked / ceiling) * innerHeight;
-          const gap = slot.picked > 0 && slot.not_picked > 0 ? 2 : 0;
           const baseline = TOP + innerHeight;
+          // Each segment sits on the ones below it, two pixels clear of them.
+          const laterTop = baseline - pickedHeight - (slot.picked > 0 ? 2 : 0) - laterHeight;
+          const missedTop = (slot.talked_later > 0 ? laterTop - 2 : baseline - pickedHeight - (slot.picked > 0 ? 2 : 0)) - missedHeight;
           return (
             <g key={slot.key}>
               {active === index && (
@@ -386,13 +398,19 @@ function CallsChart({
               {slot.picked > 0 && (
                 <path
                   className={styles.barPicked}
-                  d={roundedTop(x, baseline - pickedHeight, barWidth, pickedHeight, slot.not_picked > 0 ? 0 : 4)}
+                  d={roundedTop(x, baseline - pickedHeight, barWidth, pickedHeight, slot.talked_later + slot.not_picked > 0 ? 0 : 4)}
+                />
+              )}
+              {slot.talked_later > 0 && (
+                <path
+                  className={styles.barLater}
+                  d={roundedTop(x, laterTop, barWidth, laterHeight, slot.not_picked > 0 ? 0 : 4)}
                 />
               )}
               {slot.not_picked > 0 && (
                 <path
                   className={styles.barMissed}
-                  d={roundedTop(x, baseline - pickedHeight - gap - missedHeight, barWidth, missedHeight, 4)}
+                  d={roundedTop(x, missedTop, barWidth, missedHeight, 4)}
                 />
               )}
               {index % labelEvery === 0 && (
@@ -418,6 +436,7 @@ function CallsChart({
         <div className={styles.tooltip} style={{ left: tipLeft }} role="status">
           <strong>{slotTitle(shown, granularity)}</strong>
           <span className={styles.tipRow}><i className={styles.swatchPicked} aria-hidden="true" />Picked<b>{shown.picked}</b></span>
+          <span className={styles.tipRow}><i className={styles.swatchLater} aria-hidden="true" />Talked later<b>{shown.talked_later}</b></span>
           <span className={styles.tipRow}><i className={styles.swatchMissed} aria-hidden="true" />Not picked<b>{shown.not_picked}</b></span>
           <span className={styles.tipTotal}>
             {plural(shown.calls, "call")}
@@ -426,15 +445,18 @@ function CallsChart({
         </div>
       )}
 
-      <table className={styles.srOnly}>
-        <caption>Calls by {granularity}</caption>
-        <thead><tr><th>When</th><th>Calls</th><th>Picked</th><th>Not picked</th></tr></thead>
-        <tbody>
-          {series.map((slot) => (
-            <tr key={slot.key}><td>{slotTitle(slot, granularity)}</td><td>{slot.calls}</td><td>{slot.picked}</td><td>{slot.not_picked}</td></tr>
-          ))}
-        </tbody>
-      </table>
+      {/* On a wrapper: a table itself never shrinks below its columns, hidden or not. */}
+      <div className={styles.srOnly}>
+        <table>
+          <caption>Calls by {granularity}</caption>
+          <thead><tr><th>When</th><th>Calls</th><th>Picked</th><th>Talked later</th><th>Not picked</th></tr></thead>
+          <tbody>
+            {series.map((slot) => (
+              <tr key={slot.key}><td>{slotTitle(slot, granularity)}</td><td>{slot.calls}</td><td>{slot.picked}</td><td>{slot.talked_later}</td><td>{slot.not_picked}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -617,6 +639,7 @@ function Meter({ rate }: { rate: number | null }) {
 
 const STATUS_META: Record<CallStatus, { label: string; className: string; icon: LucideIcon }> = {
   picked: { label: "Picked", className: "statusPicked", icon: PhoneCall },
+  talked_later: { label: "Talked later", className: "statusLater", icon: PhoneCall },
   not_answered: { label: "No answer", className: "statusMissed", icon: PhoneOff },
   missed: { label: "Missed", className: "statusMissed", icon: PhoneMissed },
   declined: { label: "Declined", className: "statusMissed", icon: PhoneOff },
@@ -636,7 +659,7 @@ function Avatar({ name }: { name: string }) {
 /*  Staff table                                                               */
 /* ------------------------------------------------------------------------ */
 
-type SortKey = "name" | "calls" | "picked" | "not_picked" | "pickup_rate" | "talk_sec" | "missed_open" | "callbacks_overdue" | "last_call_at";
+type SortKey = "name" | "calls" | "picked" | "not_picked" | "pickup_rate" | "talk_sec" | "missed" | "callbacks_overdue" | "last_call_at";
 
 const SORTS: { key: SortKey; label: string; numeric: boolean }[] = [
   { key: "name", label: "Staff", numeric: false },
@@ -645,7 +668,7 @@ const SORTS: { key: SortKey; label: string; numeric: boolean }[] = [
   { key: "not_picked", label: "Not picked", numeric: true },
   { key: "pickup_rate", label: "Pick-up rate", numeric: true },
   { key: "talk_sec", label: "Talk time", numeric: true },
-  { key: "missed_open", label: "Missed, not returned", numeric: true },
+  { key: "missed", label: "Missed", numeric: true },
   { key: "callbacks_overdue", label: "Callbacks overdue", numeric: true },
   { key: "last_call_at", label: "Last call", numeric: true },
 ];
@@ -684,7 +707,7 @@ function PhoneState({ row }: { row: CallStaffRow }) {
 type LogStatus = NonNullable<CallLogFilters["status"]> | "";
 type LogDirection = NonNullable<CallLogFilters["direction"]> | "";
 
-export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScreenProps) {
+export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTrackingScreenProps) {
   const [preset, setPreset] = useState<Preset>("7d");
   const [range, setRange] = useState(() => presetRange("7d"));
   const [userId, setUserId] = useState("");
@@ -711,6 +734,17 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
   const [logError, setLogError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const logRef = useRef<HTMLElement>(null);
+  /** Whose WhatsApp the staff report goes to; null until known, or when there is nobody to send it to. */
+  const [reportTo, setReportTo] = useState<CallReportRecipient | null>(null);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getCallReportRecipientAPI()
+      .then((response) => { if (!cancelled) setReportTo(response.recipient); })
+      .catch(() => undefined); // The report can still be opened and saved.
+    return () => { cancelled = true; };
+  }, []);
 
   const requestKey = `${range.from}|${range.to}|${userId}|${reloadKey}`;
   const loading = loadedKey !== requestKey;
@@ -808,6 +842,27 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
     logRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const reportRange = { date_from: range.from, date_to: range.to };
+
+  const sendReport = async () => {
+    if (!reportTo) return;
+    const confirmed = await confirmDialog({
+      title: `Send the staff report to ${reportTo.name}?`,
+      message: `One page with everyone's calls for ${rangeLabel(range.from, range.to)} goes to ${reportTo.name}'s WhatsApp${reportTo.phone ? `, ${reportTo.phone}` : ""}.`,
+      confirmLabel: "Send report",
+    });
+    if (!confirmed) return;
+    setSending(true);
+    try {
+      const { to } = await sendCallReportAPI(reportRange);
+      onToast(`Report sent to ${to.name} on WhatsApp`, "success");
+    } catch (reason) {
+      onToast(reason instanceof Error ? reason.message : "Could not send the report.", "error");
+    } finally {
+      setSending(false);
+    }
+  };
+
   const today = isoDay(new Date());
   const compare = data ? `${rangeLabel(data.range.previous_from, data.range.previous_to)}` : "the period before";
   const totals = data?.totals;
@@ -829,7 +884,7 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
   const reasons: RankedRow[] = totals
     ? [
         { key: "not_answered", label: "No answer", count: totals.not_answered, hint: "Outgoing calls that rang out" },
-        { key: "missed", label: "Missed", count: totals.missed, hint: "Incoming calls nobody picked up" },
+        { key: "missed", label: "Missed", count: totals.missed, hint: "Incoming, and nobody has talked to them since" },
         { key: "declined", label: "Declined", count: totals.declined, hint: "Calls rejected on the handset" },
       ].sort((a, b) => b.count - a.count)
     : [];
@@ -901,10 +956,26 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
             {loading ? <Loader2 size={14} className="icon-spin" /> : <RefreshCw size={14} />}
             Refresh
           </button>
-          <a className="ds-primary-btn" href={callLogCsvUrl(filters)} download>
+          <a className="ds-ghost-btn" href={callLogCsvUrl(filters)} download>
             <Download size={14} />
             Export CSV
           </a>
+          <a
+            className={reportTo ? "ds-ghost-btn" : "ds-primary-btn"}
+            href={callReportPdfUrl(reportRange)}
+            target="_blank"
+            rel="noreferrer"
+            title="Everyone's calls in this range, on one page"
+          >
+            <FileText size={14} />
+            Staff report
+          </a>
+          {reportTo && (
+            <button type="button" className="ds-primary-btn" onClick={sendReport} disabled={sending}>
+              {sending ? <Loader2 size={14} className="icon-spin" /> : <Send size={14} />}
+              Send to {reportTo.name}
+            </button>
+          )}
         </div>
       </header>
 
@@ -1022,14 +1093,14 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
           />
           <Kpi
             icon={TriangleAlert}
-            label="Missed, not returned"
-            tone={t.missed_open > 0 ? "alert" : undefined}
-            value={t.missed_open.toLocaleString("en-IN")}
+            label="Still missed"
+            tone={t.missed > 0 ? "alert" : undefined}
+            value={t.missed.toLocaleString("en-IN")}
             compare={compare}
             foot={
-              t.missed_returned + t.missed_open === 0
-                ? "No missed calls to return"
-                : `${t.missed_returned} returned${t.avg_return_min !== null ? ` · in ${waitSpan(t.avg_return_min)} on average` : ""}`
+              t.talked_later + t.missed === 0
+                ? "No missed calls in this range"
+                : `${t.talked_later} talked later${t.avg_return_min !== null ? ` · in ${waitSpan(t.avg_return_min)} on average` : ""}`
             }
           />
         </ul>
@@ -1045,6 +1116,7 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
             </div>
             <div className={styles.legend} aria-hidden="true">
               <span><i className={styles.swatchPicked} />Picked</span>
+              <span><i className={styles.swatchLater} />Talked later</span>
               <span><i className={styles.swatchMissed} />Not picked</span>
             </div>
           </div>
@@ -1150,8 +1222,8 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
                       {row.avg_talk_sec !== null && <small className={styles.sub}>{clock(row.avg_talk_sec)} avg</small>}
                     </td>
                     <td className={styles.num}>
-                      {row.missed_open > 0 ? <span className={styles.alertNum}>{row.missed_open}</span> : 0}
-                      {row.missed_returned > 0 && <small className={styles.sub}>{row.missed_returned} returned</small>}
+                      {row.missed > 0 ? <span className={styles.alertNum}>{row.missed}</span> : 0}
+                      {row.talked_later > 0 && <small className={styles.sub}>{row.talked_later} talked later</small>}
                     </td>
                     <td className={styles.num}>
                       {row.callbacks_overdue > 0 ? <span className={styles.alertNum}>{row.callbacks_overdue}</span> : 0}
@@ -1188,13 +1260,19 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
             <div className="ds-panel-head">
               <h2 className="ds-panel-title">Missed calls waiting</h2>
               <p className="ds-panel-sub">
-                Incoming calls nobody has rung back yet, longest wait first. A call back from any phone clears one.
+                People who rang and nobody has talked to yet, longest wait first. Talking to them from any phone clears one.
               </p>
             </div>
             {data.waiting.length === 0 ? (
               <div className={styles.allClear}>
                 <CheckCircle2 size={22} aria-hidden="true" />
-                <span>{t.missed ? "Every missed call in this range was returned." : "No missed calls in this range."}</span>
+                <span>
+                  {t.missed
+                    ? "Only missed calls from hidden numbers are left, and those cannot be called back."
+                    : t.talked_later
+                      ? "The team has talked to everyone whose call was missed in this range."
+                      : "No missed calls in this range."}
+                </span>
               </div>
             ) : (
               <ul className={styles.waiting}>
@@ -1264,6 +1342,7 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
               options={[
                 { value: "", label: "Any result" },
                 { value: "picked", label: "Picked" },
+                { value: "talked_later", label: "Talked later" },
                 { value: "not_picked", label: "Not picked" },
                 { value: "not_answered", label: "No answer" },
                 { value: "missed", label: "Missed" },
@@ -1352,7 +1431,10 @@ export default function CallTrackingScreen({ onOpenCandidate }: CallTrackingScre
                         <span className={styles.direction}><DirectionIcon size={13} aria-hidden="true" />{direction.label}</span>
                       </td>
                       <td>
-                        <span className={`${styles.status} ${styles[status.className]}`}>
+                        <span
+                          className={`${styles.status} ${styles[status.className]}`}
+                          title={row.talked_later_at ? `Missed, then talked to on ${stamp(row.talked_later_at).day}, ${stamp(row.talked_later_at).time}` : undefined}
+                        >
                           <StatusIcon size={12} aria-hidden="true" />
                           {status.label}
                         </span>

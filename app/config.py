@@ -337,6 +337,11 @@ class Settings(BaseSettings):
     sla_threshold_hours: int = 48
     sla_super_admin_threshold_hours: int = 72
     sla_super_admin_name: str = "Yoosuf"
+    #: The daily staff call report (`app/call_report.py`): one page with every
+    #: person's calls of the day before, sent by the WhatsApp bot to the
+    #: administrator named in `sla_super_admin_name` at this hour, Indian time.
+    call_report_enabled: bool = True
+    call_report_hour: int = 9
     auto_assign_enabled: bool = True
     #: The employer named at the top of every payslip, and its address.
     payslip_company_name: str = "Adira Enterprises Private Limited"

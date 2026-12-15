@@ -2265,7 +2265,8 @@ export function listTasksAPI(): Promise<CallbackTasksResponse> {
 /* ------------------------------------------------------------------------ */
 
 /** Why a call did or did not connect. Shared by the profile and Call Tracking. */
-export type CallStatus = "picked" | "not_answered" | "missed" | "declined";
+/** `talked_later`: missed at first, then someone on the team talked to that number. */
+export type CallStatus = "picked" | "talked_later" | "not_answered" | "missed" | "declined";
 export type CallDirection = "outgoing" | "incoming" | "missed" | "rejected" | "unknown";
 
 export interface CallbackHistoryEntry {
@@ -2340,8 +2341,11 @@ export function callRecordingUrl(callId: string): string {
 export interface CallFigures {
   calls: number;
   picked: number;
+  /** Missed at first, then talked to: counted here and no longer as missed. */
+  talked_later: number;
   not_picked: number;
   not_answered: number;
+  /** Incoming, unanswered, and nobody has talked to that number since. */
   missed: number;
   declined: number;
   outgoing: number;
@@ -2356,8 +2360,7 @@ export interface CallFigures {
 }
 
 export interface MissedFigures {
-  missed_returned: number;
-  missed_open: number;
+  /** Minutes from a missed call to the conversation that settled it, on average. */
   avg_return_min: number | null;
 }
 
@@ -2368,6 +2371,7 @@ export interface CallSeriesSlot {
   start: string;
   calls: number;
   picked: number;
+  talked_later: number;
   not_picked: number;
 }
 
@@ -2435,6 +2439,8 @@ export interface CallLogRow {
   candidate: CallCandidateRef | null;
   duration_sec: number;
   status: CallStatus;
+  /** When the team first talked to this number after missing it. */
+  talked_later_at: string | null;
   outcome: string | null;
   outcome_label: string | null;
   notes: string | null;
@@ -2470,6 +2476,30 @@ export function getCallLogAPI(filters: CallLogFilters, limit: number, skip: numb
 /** The filtered call log as a CSV download link. */
 export function callLogCsvUrl(filters: CallLogFilters): string {
   return `${API_BASE}/api/calls/log.csv?${callQuery({ ...filters, token: getToken() ?? undefined })}`;
+}
+
+/** Everyone's calls in the range on one page, as a PDF link. */
+export function callReportPdfUrl(range: { date_from: string; date_to: string }): string {
+  return `${API_BASE}/api/calls/report.pdf?${callQuery({ ...range, token: getToken() ?? undefined })}`;
+}
+
+export interface CallReportRecipient {
+  name: string;
+  /** The number on their account, as typed there. Blank when there is none. */
+  phone: string;
+}
+
+/** Whose WhatsApp the staff call report goes to; null when no administrator has that name. */
+export function getCallReportRecipientAPI(): Promise<{ recipient: CallReportRecipient | null }> {
+  return request("/api/calls/report/recipient", { cache: "no-store" });
+}
+
+export function sendCallReportAPI(range: { date_from: string; date_to: string }): Promise<{ to: CallReportRecipient }> {
+  return request("/api/calls/report/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(range),
+  });
 }
 
 /** A one-time QR code that signs the PlaceDesk Calls app in as the current user. */

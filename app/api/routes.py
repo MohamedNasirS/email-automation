@@ -286,6 +286,13 @@ async def _startup() -> None:
 
         asyncio.create_task(inbox_worker.run_forever())
 
+    # The staff call report, sent once a day. Here for the same reason: a
+    # deployment without a beat still sends it.
+    if settings.call_report_enabled and not _under_test():
+        from app import call_report
+
+        asyncio.create_task(call_report.run_forever())
+
     try:
         from app.tasks.locks import INLINE_POLL_LOCK, get_redis
         client = get_redis()
@@ -4206,7 +4213,7 @@ def candidate_calls(candidate_id: str, user: dict = Depends(require_page("candid
     their own. Recordings play only where that rule allows.
     """
     from app import mobile_calls
-    from app.call_analytics import STATUS_LABELS, _outcome_label, status_of
+    from app.call_analytics import STATUS_LABELS, _outcome_label, mark_talked_later, status_of
 
     record = _readable_or_404(candidate_id, user)
     profile = record.profile
@@ -4223,7 +4230,7 @@ def candidate_calls(candidate_id: str, user: dict = Depends(require_page("candid
         if visible is not None:
             query["user_id"] = {"$in": sorted(visible)}
         rows = mobile_calls._calls().find(query, {"recording.key": 0}).sort("started_at", -1).limit(CANDIDATE_CALLS_LIMIT)
-        for row in rows:
+        for row in mark_talked_later(list(rows)):
             status = status_of(row)
             calls.append({
                 "id": row["_id"],
@@ -6267,6 +6274,7 @@ from app.mobile_pairing import router as mobile_pairing_router
 from app.mobile_app import router as mobile_app_router
 from app.mobile_team import router as mobile_team_router
 from app.call_analytics import router as call_analytics_router
+from app.call_report import router as call_report_router
 from app.inbox.api import hooks as inbox_hooks, relay as inbox_relay, router as inbox_router
 
 app.include_router(attendance_router)
@@ -6287,6 +6295,7 @@ app.include_router(mobile_desk_router)
 app.include_router(mobile_team_router)
 # The administrator's Call Tracking page, read from the same uploads.
 app.include_router(call_analytics_router)
+app.include_router(call_report_router)
 # The shared WhatsApp inbox, and the webhook Meta delivers its messages to.
 app.include_router(inbox_hooks)
 app.include_router(inbox_relay)

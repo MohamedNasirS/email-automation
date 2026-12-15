@@ -1219,7 +1219,8 @@
   color: var(--success-ink);
 }
 
-.notif-icon.is-callback_due {
+.notif-icon.is-callback_due,
+.notif-icon.is-call_report {
   background: var(--warning-fill);
   color: var(--warning-ink);
 }

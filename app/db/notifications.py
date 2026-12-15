@@ -44,6 +44,8 @@ ATTENDANCE_REQUEST = "attendance_request"
 REIMBURSEMENT_REQUEST = "reimbursement_request"
 #: A candidate marked "callback" (rang, no answer) is due another call.
 CALLBACK_DUE = "callback_due"
+#: The daily staff call report went out on WhatsApp (`app/call_report.py`).
+CALL_REPORT = "call_report"
 
 # A feed nobody has read in a month is noise, and this collection is written on
 # every single ingest. Expiring is a TTL index rather than a cleanup job so it

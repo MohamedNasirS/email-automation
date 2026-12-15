@@ -1622,7 +1622,10 @@ export default function Home() {
                 {currentTab === "payroll" && <PayrollScreen user={user} onToast={showToast} />}
 
                 {currentTab === "call-tracking" && user.role === "admin" && (
-                  <CallTrackingScreen onOpenCandidate={canReadCandidates ? handleOpenCandidateById : undefined} />
+                  <CallTrackingScreen
+                    onOpenCandidate={canReadCandidates ? handleOpenCandidateById : undefined}
+                    onToast={showToast}
+                  />
                 )}
 
                 {currentTab === "inbox" && (

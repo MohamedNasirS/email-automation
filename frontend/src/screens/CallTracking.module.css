@@ -1,7 +1,8 @@
 /* Call Tracking (CallTrackingScreen.tsx).
  *
- * Two series colours and nothing else: the accent for a call that was picked,
- * a slate grey for one that was not. Every other mark (ranked bars, heatmap,
+ * Three series colours and nothing else: the accent for a call that was picked,
+ * teal (blue in the green theme) for a missed call talked to later, and a slate
+ * grey for one that was not picked. Every other mark (ranked bars, heatmap,
  * meters, sparklines) is one hue at a time, and text always stays in the text
  * inks. Status colours (red, amber, green) appear only on status, beside an
  * icon or a word.
@@ -9,6 +10,7 @@
 
 .root {
   --ct-picked: var(--primary);
+  --ct-later: #0f766e;
   --ct-missed: #8f9bb0;
   --ct-surface: var(--bg-card);
   display: flex;
@@ -17,7 +19,17 @@
 }
 
 :global(:root[data-theme="dark"]) .root {
+  --ct-later: #14b8a6;
   --ct-missed: #5b6779;
+}
+
+/* Beside a green accent teal is lost, so there the middle series is blue. */
+:global(:root[data-palette="green"]) .root {
+  --ct-later: #2563eb;
+}
+
+:global(:root[data-theme="dark"][data-palette="green"]) .root {
+  --ct-later: #3b82f6;
 }
 
 .body {
@@ -28,6 +40,10 @@
 
 .root :global(.ds-panel) {
   margin: 0;
+}
+
+.root :global(.ds-head-actions) a {
+  justify-content: center;
 }
 
 .srOnly {
@@ -297,12 +313,17 @@
 }
 
 .swatchPicked,
+.swatchLater,
 .swatchMissed {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 3px;
   background: var(--ct-picked);
+}
+
+.swatchLater {
+  background: var(--ct-later);
 }
 
 .swatchMissed {
@@ -348,6 +369,10 @@
 
 .barPicked {
   fill: var(--ct-picked);
+}
+
+.barLater {
+  fill: var(--ct-later);
 }
 
 .barMissed {
@@ -919,6 +944,11 @@ th.num .sortBtn {
 .statusPicked {
   background: rgba(var(--primary-rgb), 0.1);
   box-shadow: inset 3px 0 0 var(--ct-picked);
+}
+
+.statusLater {
+  background: var(--tint-2);
+  box-shadow: inset 3px 0 0 var(--ct-later);
 }
 
 .statusMissed {

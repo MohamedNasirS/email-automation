@@ -138,15 +138,14 @@ def test_the_week_in_figures(env):
     totals = body["totals"]
     assert totals["calls"] == 9
     assert totals["picked"] == 4
-    assert totals["not_picked"] == 5
-    assert (totals["not_answered"], totals["missed"], totals["declined"]) == (1, 3, 1)
+    # Two missed calls were talked to later (one by a colleague, one the next day), one is still missed.
+    assert (totals["talked_later"], totals["not_picked"]) == (2, 3)
+    assert (totals["not_answered"], totals["missed"], totals["declined"]) == (1, 1, 1)
     assert (totals["outgoing"], totals["incoming"]) == (4, 5)
     assert totals["pickup_rate"] == round(4 / 9, 4)
     assert totals["talk_sec"] == 95 + 30 + 60 + 45
     assert totals["avg_talk_sec"] == 58
     assert totals["recordings"] == 1
-    # Two missed calls returned (one by a colleague, one the next day), one still open.
-    assert (totals["missed_returned"], totals["missed_open"]) == (2, 1)
     assert totals["avg_return_min"] == round((60 + 24 * 60 + 30) / 2)
     assert body["previous"]["calls"] == 1
 
@@ -174,8 +173,8 @@ def test_a_missed_call_is_missed_even_when_the_phone_says_how_long_it_rang(env):
     assert (totals["talk_sec"], totals["longest_sec"], totals["pickup_rate"]) == (0, 0, 0.0)
     assert log(env, status="picked")["total"] == 0
     assert {(row["status"], row["duration_sec"]) for row in log(env)["items"]} == {("missed", 0), ("declined", 0)}
-    # Ringing is not an answer: the missed call is still waiting to be returned.
-    assert (totals["missed_open"], totals["missed_returned"]) == (1, 0)
+    # Ringing is not an answer: nobody has talked to them.
+    assert totals["talked_later"] == 0
 
 
 def test_every_person_who_can_carry_a_phone_is_listed_quiet_ones_included(env):
@@ -184,18 +183,47 @@ def test_every_person_who_can_carry_a_phone_is_listed_quiet_ones_included(env):
     assert set(staff) == {"Ravi", "Asha", "Kumar"}
     assert staff["Kumar"]["calls"] == 0 and staff["Kumar"]["pickup_rate"] is None
     ravi = staff["Ravi"]
-    assert (ravi["calls"], ravi["picked"], ravi["not_picked"]) == (6, 2, 4)
-    assert (ravi["missed_open"], ravi["missed_returned"]) == (1, 1)  # Asha returned his 11 am miss
-    assert staff["Asha"]["missed_returned"] == 1
+    assert (ravi["calls"], ravi["picked"], ravi["not_picked"]) == (6, 2, 3)
+    assert (ravi["missed"], ravi["talked_later"]) == (1, 1)  # Asha talked to his 11 am miss
+    assert (staff["Asha"]["missed"], staff["Asha"]["talked_later"]) == (0, 1)
     assert ravi["device_status"] == "unlinked"
     assert len(ravi["trend"]) == 7 and sum(ravi["trend"]) == 6
 
 
-def test_a_missed_call_returned_after_the_range_counts_as_returned(env):
+def test_a_missed_call_talked_to_after_the_range_is_no_longer_missed(env):
     seed(env)
-    totals = analytics(env, date_from="2026-12-08", date_to="2026-12-08")["totals"]
+    body = analytics(env, date_from="2026-12-08", date_to="2026-12-08")
+    totals = body["totals"]
     assert totals["calls"] == 1
-    assert (totals["missed_returned"], totals["missed_open"]) == (1, 0)
+    assert (totals["talked_later"], totals["missed"], totals["not_picked"]) == (1, 0, 0)
+    nine = next(slot for slot in body["series"] if slot["key"] == "2026-12-08T09")
+    assert (nine["calls"], nine["picked"], nine["talked_later"], nine["not_picked"]) == (1, 0, 1, 0)
+    assert body["waiting"] == []
+
+
+def test_a_missed_call_stays_missed_until_somebody_talks_to_them(env):
+    """An unanswered call back is not a conversation; the same person ringing again and being answered is."""
+    call(env, "ravi", "outgoing", "+919000088888", ist(10, 8), 40)   # talked before the miss: settles nothing
+    call(env, "ravi", "missed", "+919000088888", ist(10, 9))
+    call(env, "ravi", "outgoing", "+919000088888", ist(10, 9, 30))   # rang back, no answer
+    totals = analytics(env)["totals"]
+    assert (totals["missed"], totals["talked_later"], totals["not_answered"]) == (1, 0, 1)
+    assert [row["phone_number"] for row in analytics(env)["waiting"]] == ["+919000088888"]
+
+    call(env, "asha", "incoming", "+919000088888", ist(10, 11), 75)  # they rang again and Asha picked up
+    body = analytics(env)
+    assert (body["totals"]["missed"], body["totals"]["talked_later"]) == (0, 1)
+    assert body["totals"]["avg_return_min"] == 120
+    assert body["waiting"] == []
+    # The call that did not connect, and the one that did, keep their own results.
+    assert (body["totals"]["picked"], body["totals"]["not_answered"], body["totals"]["calls"]) == (2, 1, 4)
+
+
+def test_a_missed_call_from_a_hidden_number_stays_missed(env):
+    call(env, "ravi", "missed", "", ist(10, 9))
+    call(env, "ravi", "incoming", "", ist(10, 10), 30)
+    totals = analytics(env)["totals"]
+    assert (totals["missed"], totals["talked_later"]) == (1, 0)
 
 
 def test_one_day_is_charted_by_the_hour(env):
@@ -259,12 +287,23 @@ def test_the_log_is_newest_first_and_paged(env):
 def test_the_log_filters_by_status_and_direction(env):
     seed(env)
     assert log(env, status="picked")["total"] == 4
-    assert log(env, status="not_picked")["total"] == 5
-    assert log(env, status="missed")["total"] == 3
+    assert log(env, status="not_picked")["total"] == 3
+    assert log(env, status="missed")["total"] == 1
+    assert log(env, status="talked_later")["total"] == 2
     assert log(env, status="declined")["total"] == 1
     assert log(env, status="not_answered")["total"] == 1
     assert log(env, direction="incoming")["total"] == 5
     assert log(env, outcome="interested")["total"] == 1
+
+
+def test_the_log_says_when_a_missed_call_was_talked_to(env):
+    seed(env)
+    asha = env["people"]["asha"].id
+    row = log(env, status="talked_later", user_id=asha)["items"][0]
+    assert (row["status"], row["phone_number"]) == ("talked_later", "+919000077777")
+    assert row["talked_later_at"] == "2026-12-09T04:00:00Z"
+    still_missed = log(env, status="missed")["items"][0]
+    assert (still_missed["status"], still_missed["talked_later_at"]) == ("missed", None)
 
 
 def test_the_log_finds_a_call_by_number_or_by_candidate_name(env):
@@ -300,3 +339,12 @@ def test_a_candidate_lists_the_calls_each_reader_may_see(env):
     assert [row["user_name"] for row in mine] == ["Ravi"]
     assert mine[0]["status"] == "picked" and mine[0]["outcome_label"] == "Interested"
     assert [row["user_name"] for row in as_user(env, "asha").get("/candidates/c1/calls").json()["calls"]] == ["Asha"]
+
+
+def test_a_candidates_missed_call_changes_once_they_are_talked_to(env):
+    seed(env)
+    call(env, "ravi", "missed", "+919000011111", ist(9, 10))
+    rows = as_user(env, "ravi").get("/candidates/c1/calls").json()["calls"]
+    assert [(row["status"], row["status_label"]) for row in rows] == [
+        ("picked", "Picked"), ("talked_later", "Talked later"),
+    ]

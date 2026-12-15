@@ -1,8 +1,9 @@
 """Asking the WhatsApp bot to send something the CRM cannot send itself.
 
-Two things travel this way: an allocation, which tells a staff member a
-candidate is now theirs, and an SLA breach, which tells the admins that one of
-them has not touched it since.
+Three things travel this way: an allocation, which tells a staff member a
+candidate is now theirs, an SLA breach, which tells the admins that one of
+them has not touched it since, and the staff call report (`app/call_report.py`),
+which is the one that answers why it did not go.
 
 The CRM knows *that* both happened. It does not know how to reach a phone, and
 deliberately does not learn: the Meta credentials, the number the agency sends
@@ -21,6 +22,7 @@ in the bell. Nothing here raises.
 """
 from __future__ import annotations
 
+import base64
 import json
 import urllib.error
 import urllib.parse
@@ -38,6 +40,9 @@ log = get_logger(__name__)
 #: mistyped in one of them.
 RELAY_PATH = "/api/staff-assignment"
 SLA_RELAY_PATH = "/api/sla-breach"
+CALL_REPORT_PATH = "/api/staff-call-report"
+#: The bot uploads the PDF to WhatsApp and then sends it before it answers.
+CALL_REPORT_TIMEOUT_SECONDS = 45.0
 CANDIDATE_CHAT_PATH = "/api/candidates"
 
 #: Sent on every request to the bot. `bot.adiragroups.com` sits behind
@@ -230,3 +235,46 @@ def relay_sla_breach(
         ):
             sent = False
     return sent
+
+
+def relay_call_report(recipient_id: str, period: str, figures: Dict[str, str], filename: str, pdf: bytes) -> str | None:
+    """Have the bot send the staff call report, a PDF, to one administrator.
+
+    None when WhatsApp took it, otherwise why not: the bot's own reason, or one
+    of ``relay_off``, ``route_missing`` (a bot older than this feature),
+    ``test_mode`` and ``unreachable``. The bot reads the person's number from
+    their CRM account, so no number crosses the hop. Never raises.
+    """
+    if not relay_enabled():
+        return "relay_off"
+    request = urllib.request.Request(
+        f"{settings.wa_bot_url.rstrip('/')}{CALL_REPORT_PATH}",
+        data=json.dumps({
+            "recipient_id": recipient_id,
+            "period": period,
+            **figures,
+            "filename": filename,
+            "pdf_base64": base64.b64encode(pdf).decode("ascii"),
+        }).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": settings.wa_bot_api_key,
+            "User-Agent": USER_AGENT,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=CALL_REPORT_TIMEOUT_SECONDS) as response:
+            outcome = json.loads(response.read().decode("utf-8"))
+        if outcome.get("sent") is not True:
+            reason = str(outcome.get("reason") or "not_sent")
+        else:
+            reason = "test_mode" if outcome.get("shadowed") else None
+    except urllib.error.HTTPError as exc:
+        reason = "route_missing" if exc.code == 404 else f"http_{exc.code}"
+    except Exception as exc:  # noqa: BLE001 - a timeout, DNS, a bot mid-redeploy
+        log.warning("Could not reach the bot to send the staff call report: %s", exc)
+        return "unreachable"
+    if reason:
+        log.warning("The bot did not send the staff call report for %s: %s", period, reason)
+    return reason

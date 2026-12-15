@@ -114,6 +114,7 @@ const STATE_META = {
 const CALL_META: Record<CallStatus, { icon: LucideIcon; label: string }> = {
   picked: { icon: PhoneCall, label: "Picked" },
   not_answered: { icon: PhoneOff, label: "No answer" },
+  talked_later: { icon: PhoneCall, label: "Talked later" },
   missed: { icon: PhoneMissed, label: "Missed" },
   declined: { icon: PhoneOff, label: "Declined" },
 };

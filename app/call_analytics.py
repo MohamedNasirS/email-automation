@@ -7,20 +7,26 @@
 Super Admin only (`require_admin`). The phones upload every call to
 `mobile_calls` (`app.mobile_calls`); nothing here writes.
 
-The words mean what the phone's own Team report means by them
-(`app.mobile_team`), so the CRM and the app never disagree about a number:
+What the words mean:
 
 * **picked**: the call connected, `duration_sec > 0`, whichever way it went.
   A missed or declined call is stored with no talk time even when the phone
   sent how long it rang (`mobile_calls.talk_and_ring`), so it is never picked.
+* **talked later**: the call was missed, and after it anyone on the team talked
+  to that number: a call back that was answered, or the person rang again and
+  somebody picked up, even on a later day than the range shows. It stops being
+  a missed call from then on. Ringing back without an answer changes nothing,
+  because nobody has talked to them yet.
 * **not picked**: every other call, split by why:
     - `not_answered`, dialled by the recruiter and nobody answered;
-    - `missed`, rang on the recruiter's phone and nobody answered;
+    - `missed`, rang on the recruiter's phone, nobody answered, and nobody has
+      talked to that number since;
     - `declined`, rang and the recruiter turned it down.
-* **pick-up rate**: picked / calls.
-* A missed call is **returned** once anyone on the team rang that number, or
-  took a call from it that connected, after it was missed, even on a later
-  day than the range shows.
+* calls = picked + talked later + not picked, and the **pick-up rate** is
+  picked / calls.
+
+The phone app's Team screen (`app.mobile_team`) keeps its own, looser rule: it
+lists every missed call and counts one as returned as soon as it is rung back.
 
 Days are Indian days (`mobile_calls.LOCAL_ZONE`), like the rest of the CRM.
 """
@@ -29,6 +35,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Optional
@@ -56,9 +63,12 @@ WAITING_LIST = 12
 #: A spreadsheet export stops here rather than build a file nobody can open.
 CSV_ROW_LIMIT = 20_000
 
-STATUSES = ("picked", "not_answered", "missed", "declined")
+#: Rang on the recruiter's phone. With no talk time, each of these is a missed call.
+MISSED_DIRECTIONS = ("missed", "incoming")
+STATUSES = ("picked", "talked_later", "not_answered", "missed", "declined")
 STATUS_LABELS = {
     "picked": "Picked",
+    "talked_later": "Talked later",
     "not_answered": "Not answered",
     "missed": "Missed",
     "declined": "Declined",
@@ -86,15 +96,52 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 #  Reading one call
 # --------------------------------------------------------------------------- #
 def status_of(call: dict) -> str:
-    """Picked, or why not: the one word every count and filter below rests on."""
+    """Picked, or why not: the one word every count and filter below rests on.
+
+    A missed call reads as missed until `mark_talked_later` has looked for a
+    later conversation, so mark the calls before asking.
+    """
     if team._duration(call) > 0:
         return "picked"
     direction = call.get("direction")
     if direction == "rejected":
         return "declined"
-    if direction in ("missed", "incoming"):
-        return "missed"
+    if direction in MISSED_DIRECTIONS:
+        return "talked_later" if call.get("talked_later_at") else "missed"
     return "not_answered"
+
+
+def mark_talked_later(calls: list[dict]) -> list[dict]:
+    """Put `talked_later_at` on each missed call whose number the team has talked to since.
+
+    Worked out on every read and never stored: phones upload late and out of
+    order, so the conversation that settles a missed call may reach the CRM
+    before the missed call does. A withheld number can never be matched, and
+    stays missed.
+    """
+    missed = [
+        call for call in calls
+        if call.get("phone_normalized") and team._duration(call) == 0 and call.get("direction") in MISSED_DIRECTIONS
+    ]
+    if not missed:
+        return calls
+    talks: dict[str, list[datetime]] = defaultdict(list)
+    for talk in mobile._calls().find(
+        {
+            "phone_normalized": {"$in": sorted({call["phone_normalized"] for call in missed})},
+            "started_at": {"$gt": min(team._started(call) for call in missed)},
+            "duration_sec": {"$gt": 0},
+        },
+        {"phone_normalized": 1, "started_at": 1},
+    ):
+        talks[talk["phone_normalized"]].append(team._started(talk))
+    for times in talks.values():
+        times.sort()
+    for call in missed:
+        times = talks.get(call["phone_normalized"], [])
+        after = bisect_right(times, team._started(call))
+        call["talked_later_at"] = times[after] if after < len(times) else None
+    return calls
 
 
 def _outcome_label(key: str) -> str:
@@ -131,19 +178,7 @@ def _calls_in(first: date, last: date, user_id: Optional[str] = None) -> list[di
     query: dict = {"started_at": {"$gte": _day_start(first), "$lt": _day_start(last + timedelta(days=1))}}
     if user_id:
         query["user_id"] = user_id
-    return list(mobile._calls().find(query, {"notes": 0}))
-
-
-def _returners(missed: list[dict]) -> list[dict]:
-    """Every call that could have returned one of these missed calls, by anyone, up to now."""
-    numbers = sorted({call["phone_normalized"] for call in missed if call.get("phone_normalized")})
-    if not numbers:
-        return []
-    since = min(team._started(call) for call in missed)
-    return list(mobile._calls().find(
-        {"phone_normalized": {"$in": numbers}, "started_at": {"$gt": since}},
-        {"phone_normalized": 1, "direction": 1, "duration_sec": 1, "started_at": 1},
-    ))
+    return mark_talked_later(list(mobile._calls().find(query, {"notes": 0})))
 
 
 # --------------------------------------------------------------------------- #
@@ -153,12 +188,14 @@ def figures(calls: list[dict]) -> dict:
     """Counts for one set of calls: the stat tiles, and every row of the staff table."""
     statuses = Counter(status_of(call) for call in calls)
     picked = statuses["picked"]
+    talked_later = statuses["talked_later"]
     talk = sum(team._duration(call) for call in calls)
     total = len(calls)
     return {
         "calls": total,
         "picked": picked,
-        "not_picked": total - picked,
+        "talked_later": talked_later,
+        "not_picked": total - picked - talked_later,
         "not_answered": statuses["not_answered"],
         "missed": statuses["missed"],
         "declined": statuses["declined"],
@@ -173,14 +210,13 @@ def figures(calls: list[dict]) -> dict:
     }
 
 
-def _missed_figures(follow_up: list[tuple[dict, Optional[datetime]]]) -> dict:
-    returned = [(missed, back) for missed, back in follow_up if back is not None]
-    waits = [(back - team._started(missed)).total_seconds() / 60 for missed, back in returned]
-    return {
-        "missed_returned": len(returned),
-        "missed_open": len(follow_up) - len(returned),
-        "avg_return_min": round(sum(waits) / len(waits)) if waits else None,
-    }
+def _waits(calls: list[dict]) -> Optional[int]:
+    """Minutes from a missed call to the conversation that settled it, on average."""
+    waits = [
+        (call["talked_later_at"] - team._started(call)).total_seconds() / 60
+        for call in calls if call.get("talked_later_at")
+    ]
+    return round(sum(waits) / len(waits)) if waits else None
 
 
 def _granularity(first: date, last: date) -> str:
@@ -229,18 +265,16 @@ def _hour_label(hour: int) -> str:
 
 
 def _series(calls: list[dict], slots: list[dict], granularity: str) -> list[dict]:
-    picked: Counter = Counter()
-    total: Counter = Counter()
+    counts: dict[str, Counter] = defaultdict(Counter)
     for call in calls:
-        key = _slot_key(call, granularity)
-        total[key] += 1
-        if status_of(call) == "picked":
-            picked[key] += 1
-    return [
-        {**slot, "calls": total[slot["key"]], "picked": picked[slot["key"]],
-         "not_picked": total[slot["key"]] - picked[slot["key"]]}
-        for slot in slots
-    ]
+        counts[_slot_key(call, granularity)][status_of(call)] += 1
+    series = []
+    for slot in slots:
+        statuses = counts[slot["key"]]
+        total, picked, talked_later = statuses.total(), statuses["picked"], statuses["talked_later"]
+        series.append({**slot, "calls": total, "picked": picked, "talked_later": talked_later,
+                       "not_picked": total - picked - talked_later})
+    return series
 
 
 def _heatmap(calls: list[dict]) -> list[dict]:
@@ -320,13 +354,10 @@ def _overdue_callbacks() -> Counter:
         return Counter()
 
 
-def _staff_rows(people: list, calls: list[dict], follow_up, slots, granularity) -> list[dict]:
+def _staff_rows(people: list, calls: list[dict], slots, granularity) -> list[dict]:
     by_user: dict[str, list[dict]] = defaultdict(list)
     for call in calls:
         by_user[call.get("user_id")].append(call)
-    follow_by_user: dict[str, list] = defaultdict(list)
-    for missed, back in follow_up:
-        follow_by_user[missed.get("user_id")].append((missed, back))
     ids = [person.id for person in people]
     devices = list(mobile._devices().find({"user_id": {"$in": ids}}, {"token_hash": 0})) if ids else []
     overdue = _overdue_callbacks()
@@ -352,15 +383,15 @@ def _staff_rows(people: list, calls: list[dict], follow_up, slots, granularity) 
             "outcomes_expected": len(asked),
             "trend": [slot["calls"] for slot in trend],
             **figures(mine),
-            **_missed_figures(follow_by_user[person.id]),
+            "avg_return_min": _waits(mine),
         })
     return rows
 
 
-def _waiting(follow_up, people_by_id: dict, limit: int = WAITING_LIST) -> list[dict]:
-    """Missed calls nobody has returned yet, the longest waiting first."""
+def _waiting(calls: list[dict], people_by_id: dict, limit: int = WAITING_LIST) -> list[dict]:
+    """Missed calls from people nobody has talked to since, the longest waiting first."""
     still_open = sorted(
-        (missed for missed, back in follow_up if back is None),
+        (call for call in calls if status_of(call) == "missed" and call.get("phone_normalized")),
         key=team._started,
     )
     candidates = _candidates_for(missed.get("phone_normalized") for missed in still_open[:limit])
@@ -392,13 +423,10 @@ def call_analytics(
     days = (last - first).days + 1
     previous = _calls_in(first - timedelta(days=days), first - timedelta(days=1), user_id)
 
-    missed = [call for call in calls if call.get("direction") == "missed" and call.get("phone_normalized")]
-    follow_up = team._missed_follow_up(missed, _returners(missed))
-
     granularity = _granularity(first, last)
     slots = _slots(first, last, granularity)
     people = _people(calls, user_id)
-    staff = _staff_rows(people, calls, follow_up, slots, granularity)
+    staff = _staff_rows(people, calls, slots, granularity)
     return {
         "range": {
             "from": first.isoformat(),
@@ -409,13 +437,13 @@ def call_analytics(
             "previous_to": (first - timedelta(days=1)).isoformat(),
         },
         "user_id": user_id,
-        "totals": {**figures(calls), **_missed_figures(follow_up)},
+        "totals": {**figures(calls), "avg_return_min": _waits(calls)},
         "previous": figures(previous),
         "series": _series(calls, slots, granularity),
         "heatmap": _heatmap(calls),
         "outcomes": _outcomes(calls),
         "staff": staff,
-        "waiting": _waiting(follow_up, {person.id: person for person in people}),
+        "waiting": _waiting(calls, {person.id: person for person in people}),
         "phones": {
             "linked": sum(1 for row in staff if row["device_status"] == "approved"),
             "people": len(staff),
@@ -429,18 +457,32 @@ def call_analytics(
 _INCOMING = ["incoming", "missed", "rejected"]
 
 
-def _status_filter(status: str) -> dict:
-    connected = {"duration_sec": {"$gt": 0}}
-    silent = {"$or": [{"duration_sec": {"$lte": 0}}, {"duration_sec": None}]}
+_SILENT = {"$or": [{"duration_sec": {"$lte": 0}}, {"duration_sec": None}]}
+
+
+def _talked_later_ids(scope: list[dict]) -> list[str]:
+    """Which missed calls among those matching `scope` were talked to later."""
+    missed = list(mobile._calls().find(
+        {"$and": [*scope, _SILENT, {"direction": {"$in": list(MISSED_DIRECTIONS)}}]},
+        {"phone_normalized": 1, "direction": 1, "duration_sec": 1, "started_at": 1},
+    ))
+    return [call["_id"] for call in mark_talked_later(missed) if call.get("talked_later_at")]
+
+
+def _status_filter(status: str, scope: list[dict]) -> dict:
+    """The filter for one result. `scope` is the range and person it is asked within."""
     if status == "picked":
-        return connected
-    if status == "not_picked":
-        return silent
+        return {"duration_sec": {"$gt": 0}}
     if status == "declined":
-        return {**silent, "direction": "rejected"}
+        return {**_SILENT, "direction": "rejected"}
+    if status == "not_answered":
+        return {**_SILENT, "direction": {"$nin": ["rejected", *MISSED_DIRECTIONS]}}
+    settled = _talked_later_ids(scope)
+    if status == "talked_later":
+        return {"_id": {"$in": settled}}
     if status == "missed":
-        return {**silent, "direction": {"$in": ["missed", "incoming"]}}
-    return {**silent, "direction": {"$nin": ["rejected", "missed", "incoming"]}}  # not_answered
+        return {**_SILENT, "direction": {"$in": list(MISSED_DIRECTIONS)}, "_id": {"$nin": settled}}
+    return {**_SILENT, "_id": {"$nin": settled}}  # not_picked
 
 
 def _log_query(
@@ -454,7 +496,7 @@ def _log_query(
     if user_id:
         clauses.append({"user_id": user_id})
     if status:
-        clauses.append(_status_filter(status))
+        clauses.append(_status_filter(status, list(clauses)))
     if direction == "outgoing":
         clauses.append({"direction": "outgoing"})
     elif direction == "incoming":
@@ -483,6 +525,7 @@ def _log_query(
 
 
 def _log_rows(rows: list[dict]) -> list[dict]:
+    mark_talked_later(rows)
     candidates = _candidates_for(row.get("phone_normalized") for row in rows)
     names: dict[str, str] = {}
     items = []
@@ -503,6 +546,7 @@ def _log_rows(rows: list[dict]) -> list[dict]:
             "candidate": candidates.get(row.get("phone_normalized")),
             "duration_sec": team._duration(row),
             "status": status,
+            "talked_later_at": team._instant(row.get("talked_later_at")),
             "outcome": row.get("disposition") or None,
             "outcome_label": _outcome_label(row["disposition"]) if row.get("disposition") else None,
             "notes": row.get("notes") or None,
@@ -511,7 +555,7 @@ def _log_rows(rows: list[dict]) -> list[dict]:
     return items
 
 
-LOG_STATUS_PATTERN = "^(picked|not_picked|not_answered|missed|declined)$"
+LOG_STATUS_PATTERN = "^(picked|talked_later|not_picked|not_answered|missed|declined)$"
 
 
 @router.get("/log")
