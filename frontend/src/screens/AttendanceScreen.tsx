@@ -38,13 +38,10 @@ import {
   fetchAttendanceWeeklyOff,
   fetchDutyPlans,
   fetchExtraOtRequests,
-  fetchStatusOverrides,
-  overrideAttendanceStatus,
   correctAttendance,
   fetchAttendanceChanges,
   type AttendanceChangeRecord,
   type AttendanceCorrectionStatus,
-  type StatusOverrideRecord,
   requestAttendancePermission,
   requestExtraOt,
   updateAttendanceWeeklyOff,
@@ -66,6 +63,7 @@ import {
   type ApprovalState,
 } from "@/lib/api";
 import { isManagerRole } from "@/lib/roles";
+import { hrefWith, navigate, useResetOn, useRouteParam, useRouteState, useRouteTab } from "@/lib/route";
 
 interface Props {
   user: AuthUser;
@@ -333,12 +331,14 @@ function ApprovalSteps({ row }: { row: ApprovalState & { status: string } }) {
 
 export default function AttendanceScreen({ user, onToast }: Props) {
   const today = useMemo(() => kolkataDate(), []);
-  const [yearMonth, setYearMonth] = useState(today.slice(0, 7));
+  const [yearMonth, setYearMonth] = useRouteState("attendance.yearMonth", today.slice(0, 7));
   const [day, setDay] = useState<AttendanceDay | null>(null);
   const [month, setMonth] = useState<AttendanceMonth | null>(null);
   const [permissions, setPermissions] = useState<AttendancePermission[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [employeeId, setEmployeeId] = useState("");
+  const [employeeParam, setEmployeeParam] = useRouteParam("employee");
+  /** Whose record is open; until somebody is chosen, the first on the roster. */
+  const employeeId = employeeParam || staff[0]?.id || "";
   const [adminMonths, setAdminMonths] = useState<Record<string, AttendanceMonth>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -349,7 +349,7 @@ export default function AttendanceScreen({ user, onToast }: Props) {
   const [coverColleagues, setCoverColleagues] = useState<CoverColleague[]>([]);
   const [coverId, setCoverId] = useState("");
   const [coverRequests, setCoverRequests] = useState<AttendancePermission[]>([]);
-  const [viewMode, setViewMode] = useState<"team" | "mine">("team");
+  const [viewMode, setViewMode] = useRouteTab<"team" | "mine">("scope", "team");
   const [weeklyOffWeeks, setWeeklyOffWeeks] = useState<WeeklyOffWeek[]>([]);
   const [weeklyOffBusy, setWeeklyOffBusy] = useState(false);
   const [extraOt, setExtraOt] = useState<ExtraOtRequest[]>([]);
@@ -362,11 +362,6 @@ export default function AttendanceScreen({ user, onToast }: Props) {
   const [dutyEnd, setDutyEnd] = useState("19:00");
   const [dutyBreak, setDutyBreak] = useState("60");
   const [dutyReason, setDutyReason] = useState("");
-  const [markDate, setMarkDate] = useState(today);
-  const [markStatus, setMarkStatus] = useState("P");
-  const [markReason, setMarkReason] = useState("");
-  const [logsOpen, setLogsOpen] = useState(false);
-  const [overrideHistory, setOverrideHistory] = useState<StatusOverrideRecord[]>([]);
   const [editDate, setEditDate] = useState(today);
   const [editStatus, setEditStatus] = useState<AttendanceCorrectionStatus>("P");
   const [editIn, setEditIn] = useState("");
@@ -374,8 +369,17 @@ export default function AttendanceScreen({ user, onToast }: Props) {
   const [editRemarks, setEditRemarks] = useState("");
   const [changeLog, setChangeLog] = useState<AttendanceChangeRecord[]>([]);
   const [changeLogOpen, setChangeLogOpen] = useState(false);
-  const [tab, setTab] = useState("overview");
-  const [requestType, setRequestType] = useState<"permission" | "ot">("permission");
+  const [tab, setTab] = useRouteTab<string>("tab", "overview");
+  const [requestType, setRequestType] = useRouteState<"permission" | "ot">("attendance.requestType", "permission");
+
+  // Times typed into the edit form belong to the previous employee's day,
+  // whether the next one was picked here or reached with Back.
+  useResetOn(employeeId, () => {
+    setEditIn("");
+    setEditOut("");
+    setEditRemarks("");
+  });
+  useResetOn(tab, () => setChangeLogOpen(false));
 
   const isManager = isManagerRole(user.role);
   const canManage = user.role === "admin" || isManager;
@@ -400,9 +404,7 @@ export default function AttendanceScreen({ user, onToast }: Props) {
     fetchAttendanceEmployees()
       .then(({ items }) => {
         if (!active) return;
-        const roster = (items ?? []).filter((person) => person.active);
-        setStaff(roster);
-        setEmployeeId((current) => current || roster[0]?.id || "");
+        setStaff((items ?? []).filter((person) => person.active));
       })
       .catch(() => onToast("Could not load employees", "error"));
     return () => {
@@ -681,31 +683,14 @@ export default function AttendanceScreen({ user, onToast }: Props) {
     }
   };
 
-  const loadOverrideHistory = useCallback(async () => {
-    if (user.role !== "admin") return;
-    try {
-      const { items } = await fetchStatusOverrides();
-      setOverrideHistory(items ?? []);
-    } catch {
-      // The history is secondary; the panel still works without it.
-    }
-  }, [user.role]);
-
   useEffect(() => {
-    const timer = window.setTimeout(() => void loadOverrideHistory(), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadOverrideHistory]);
-
-  useEffect(() => {
-    if (!logsOpen && !changeLogOpen) return;
+    if (!changeLogOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setLogsOpen(false);
-      setChangeLogOpen(false);
+      if (event.key === "Escape") setChangeLogOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [logsOpen, changeLogOpen]);
+  }, [changeLogOpen]);
 
   const loadChangeLog = useCallback(async () => {
     if (!canEdit) return;
@@ -716,28 +701,6 @@ export default function AttendanceScreen({ user, onToast }: Props) {
       onToast("Could not load the change log", "error");
     }
   }, [canEdit, onToast]);
-
-  const saveStatusOverride = async () => {
-    if (!employeeId) return onToast("Select an employee first", "info");
-    if (!markReason.trim()) return onToast("Enter a reason for the change", "info");
-    setBusy(true);
-    try {
-      await overrideAttendanceStatus({
-        employee_id: employeeId,
-        attendance_date: markDate,
-        status: markStatus,
-        reason: markReason.trim(),
-      });
-      setMarkReason("");
-      await loadOverrideHistory();
-      onToast(`${STATUS[markStatus] ?? markStatus} recorded for ${markDate}`, "success");
-      await load(false);
-    } catch (error) {
-      onToast(error instanceof Error ? error.message : "Status could not be saved", "error");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const removeDutyPlan = async (plan: DutyPlan) => {
     setBusy(true);
@@ -774,12 +737,7 @@ export default function AttendanceScreen({ user, onToast }: Props) {
     document.getElementById("attendance-edit")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const pickEmployee = (value: string) => {
-    setEmployeeId(value);
-    // Times shown in the edit form belong to the previous employee's day.
-    setEditIn("");
-    setEditOut("");
-  };
+  const pickEmployee = (value: string) => setEmployeeParam(value, { keepScroll: true, replace: true });
 
   const saveCorrection = async () => {
     if (!employeeId) return onToast("Select an employee first", "info");
@@ -841,8 +799,7 @@ export default function AttendanceScreen({ user, onToast }: Props) {
     : "8:00 PM";
 
   const openEmployeeDetails = (selectedEmployeeId: string) => {
-    setEmployeeId(selectedEmployeeId);
-    setTab("employee");
+    navigate(hrefWith({ tab: "employee", employee: selectedEmployeeId }));
   };
 
   // Leave days a colleague asked this user to cover that still need an answer.
@@ -1061,62 +1018,6 @@ export default function AttendanceScreen({ user, onToast }: Props) {
                                   <td>{row.previous_status ? `${STATUS[row.previous_status] ?? row.previous_status} → ` : ""}{changeLabel(row.status)}</td>
                                   <td>{row.check_in || row.check_out ? `${clockOf(row.check_in) || "—"} → ${clockOf(row.check_out) || "—"}` : "—"}</td>
                                   <td>{row.remarks}</td>
-                                  <td>{row.changed_by}</td>
-                                  <td>{row.changed_at ? new Date(row.changed_at).toLocaleString("en-IN") : ""}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </section>}
-            {user.role === "admin" && <section className="ds-panel attendance-permissions">
-              <div className="ds-panel-head">
-                <div>
-                  <span className="attendance-section-kicker">CORRECTION</span>
-                  <h2 className="ds-panel-title">Mark attendance status</h2>
-                  <p className="ds-panel-sub">Set the status for one date, for example to mark a day present. The change is logged with your name and replaces the calculated result.</p>
-                </div>
-              </div>
-              <div className="attendance-form">
-                <label>Date<DatePicker value={markDate} onChange={setMarkDate} ariaLabel="Date to mark" clearable={false} /></label>
-                <label>Status<Select value={markStatus} onChange={setMarkStatus} ariaLabel="Attendance status" options={Object.entries(STATUS).map(([value, label]) => ({ value, label }))} /></label>
-                <label className="is-wide">Reason<textarea rows={2} value={markReason} onChange={(event) => setMarkReason(event.target.value)} placeholder="Why is this being changed?" /></label>
-                <button type="button" className="ds-primary-btn" disabled={busy || !employeeId} onClick={() => void saveStatusOverride()}>
-                  <CheckCircle2 size={15} /> Save status
-                </button>
-                <button type="button" className="ds-ghost-btn" onClick={() => { void loadOverrideHistory(); setLogsOpen(true); }}>
-                  <History size={15} /> Logs
-                </button>
-              </div>
-              {logsOpen && (
-                <div className="modal-overlay active" onClick={() => setLogsOpen(false)}>
-                  <div className="modal-container" role="dialog" aria-modal="true" aria-labelledby="status-logs-title" onClick={(event) => event.stopPropagation()}>
-                    <div className="modal-header">
-                      <div>
-                        <h2 className="modal-title" id="status-logs-title">Attendance status logs</h2>
-                        <p className="modal-subtitle">Every manual status change, newest first.</p>
-                      </div>
-                      <button type="button" className="modal-close" onClick={() => setLogsOpen(false)} aria-label="Close"><X size={16} /></button>
-                    </div>
-                    <div className="modal-body">
-                      {overrideHistory.length === 0 ? (
-                        <div className="ds-empty-state"><History size={28} /><h3>No changes yet</h3></div>
-                      ) : (
-                        <div className="ds-table-wrap is-ruled">
-                          <table className="ds-table is-ruled">
-                            <thead><tr><th>Date</th><th>Employee</th><th>Change</th><th>Reason</th><th>Changed by</th><th>When</th></tr></thead>
-                            <tbody>
-                              {overrideHistory.map((row) => (
-                                <tr key={row.id}>
-                                  <td><strong>{row.attendance_date}</strong></td>
-                                  <td>{row.employee_name}</td>
-                                  <td>{row.previous_status ? `${STATUS[row.previous_status] ?? row.previous_status} → ` : ""}{STATUS[row.status ?? ""] ?? row.status}</td>
-                                  <td>{row.reason}</td>
                                   <td>{row.changed_by}</td>
                                   <td>{row.changed_at ? new Date(row.changed_at).toLocaleString("en-IN") : ""}</td>
                                 </tr>

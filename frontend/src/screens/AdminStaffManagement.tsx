@@ -43,6 +43,7 @@ import Select from "@/components/ui/Select";
 import { useModalFocus } from "@/components/ui/useModalFocus";
 import { compactNumber, formatInt, initialsOf, timeAgo } from "@/lib/format";
 import { isManagerRole, roleLabel } from "@/lib/roles";
+import { useResetOn, useRouteParam, useRouteState } from "@/lib/route";
 import SplitDonut from "@/components/dashboard/SplitDonut";
 import {
   assignCandidate,
@@ -135,12 +136,14 @@ export default function AdminStaffManagement({
   const [pendingReassignment, setPendingReassignment] = useState<{ candidate: CandidateRecord; staffId: string } | null>(null);
   const [reassignmentRemarks, setReassignmentRemarks] = useState("");
 
-  const [query, setQuery] = useState("");
-  const [rosterBranch, setRosterBranch] = useState("");
-  const [filter, setFilter] = useState<AllocFilter>("all");
-  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [query, setQuery] = useRouteState("staff.query", "");
+  const [rosterBranch, setRosterBranch] = useRouteState("staff.rosterBranch", "");
+  const [filter, setFilter] = useRouteState<AllocFilter>("staff.filter", "all");
+  const [visible, setVisible] = useRouteState("staff.visible", PAGE_SIZE);
   /** Whose queue is open: a staff id, or one of the two bucket sentinels. */
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useRouteParam("queue");
+  // Back closes a queue underneath a move that was being confirmed in it.
+  useResetOn(detailId, () => setPendingReassignment(null));
   /** The roster, so a KPI tile can bring it into view. */
   const rosterRef = useRef<HTMLElement | null>(null);
 
@@ -176,20 +179,6 @@ export default function AdminStaffManagement({
       cancelled = true;
     };
   }, [refreshNonce, reloadToken]);
-
-  // Narrowing the queue takes you back to its first page; keeping the old
-  // offset would open a two-result filter on an empty page.
-  //
-  // Adjusted during render rather than in an effect. Resetting from an effect
-  // means React commits the long page first and only then re-renders the short
-  // one, so the list is briefly rendered at an offset the new filter cannot
-  // fill. Comparing against the last value it was paged for corrects the state
-  // before anything is painted.
-  const [pagedFor, setPagedFor] = useState({ filter, query });
-  if (pagedFor.filter !== filter || pagedFor.query !== query) {
-    setPagedFor({ filter, query });
-    setVisible(PAGE_SIZE);
-  }
 
   const staff = useMemo(() => workload?.items ?? [], [workload]);
   const activeRoster = useMemo(() => staff.filter((member) => member.active), [staff]);
@@ -379,13 +368,13 @@ export default function AdminStaffManagement({
    * hides most of the next person's.
    */
   const openQueue = useCallback((id: string) => {
-    setDetailId(id);
+    setDetailId(id, { keepScroll: true });
     setFilter("all");
     setQuery("");
     setVisible(PAGE_SIZE);
-  }, []);
+  }, [setDetailId, setFilter, setQuery, setVisible]);
 
-  const closeQueue = useCallback(() => setDetailId(null), []);
+  const closeQueue = useCallback(() => setDetailId("", { keepScroll: true }), [setDetailId]);
 
   const handleQueueKeyDown = (event: React.KeyboardEvent<HTMLElement>, id: string) => {
     // Nested Edit, Delete and telephone controls retain their native keyboard

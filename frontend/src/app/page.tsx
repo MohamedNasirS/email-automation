@@ -40,6 +40,14 @@ import { candidateNameOf } from "@/lib/format";
 import { summariseProfileChange } from "@/lib/candidateProfile";
 import { useRealtime, type RealtimeEvent } from "@/lib/realtime";
 import {
+  forgetRoutes,
+  goBack,
+  hrefWith,
+  navigate,
+  returnTo,
+  useRouteLocation,
+} from "@/lib/route";
+import {
   NAV_META,
   defaultNavFor,
   navGroupsFor,
@@ -93,6 +101,9 @@ import type { Verdict } from "@/screens/CandidateProfileScreen";
  * The candidate is held by id rather than by record: the list holds projections
  * with the heavy fields left out, so opening one of these fetches the whole
  * record for that candidate alone.
+ *
+ * Which one is open is read from the address, as parameters on the page it was
+ * opened from (`/tasks?candidate=…`). Back is then always that page.
  */
 interface CandidateScreen {
   mode: "profile" | "edit";
@@ -140,6 +151,26 @@ const CANDIDATE_SCREEN_META: Record<
   },
 };
 
+/** The address parameters a candidate screen is made of. */
+const CANDIDATE_PARAMS = { candidate: null, view: null, via: null };
+
+/** The address of one candidate's screen, over the page that is open now. */
+const candidateHref = (candidateId: string, mode: CandidateScreen["mode"], readContext?: CandidateReadContext) =>
+  hrefWith({
+    candidate: candidateId,
+    view: mode === "edit" ? "edit" : null,
+    via: readContext === "job-orders" ? "job-orders" : null,
+  });
+
+/** What an address is called on a Back button. */
+function placeName(href: string): string {
+  const url = new URL(href, "http://crm");
+  if (url.searchParams.get("candidate")) return url.searchParams.get("view") === "edit" ? "editor" : "profile";
+  const id = navIdFromPath(url.pathname);
+  if (id === "job-orders" && url.searchParams.get("order")) return "job order";
+  return id ? NAV_META[id].title.toLowerCase() : "the CRM";
+}
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const logEntry = (message: string, type: LogEntry["type"] = "info"): LogEntry => ({
@@ -149,7 +180,11 @@ const logEntry = (message: string, type: LogEntry["type"] = "info"): LogEntry =>
 });
 
 export default function Home() {
-  const pathname = usePathname();
+  // Next's own pathname is only for the server render and hydration; from then
+  // on the address comes from one place, path and parameters together.
+  const initialPath = usePathname();
+  const location = useRouteLocation();
+  const pathname = location?.pathname ?? initialPath;
   // null = signed out. `checking` covers the first paint, where a stored token
   // exists but has not been validated yet — without it the login screen would
   // flash on every refresh for an already-signed-in user.
@@ -169,9 +204,6 @@ export default function Home() {
   // Candidates that arrived over the socket during this session, so the queue
   // can still mark them "new" long after the toast has faded.
   const [arrivedIds, setArrivedIds] = useState<Set<string>>(() => new Set());
-  // Set when "Add staff" sends the admin to User Management, so that screen
-  // opens on its create form rather than on the accounts matrix.
-  const [usersOpenCreate, setUsersOpenCreate] = useState(false);
 
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [candidateDataLoaded, setCandidateDataLoaded] = useState(false);
@@ -180,7 +212,14 @@ export default function Home() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  const [screen, setScreen] = useState<CandidateScreen | null>(null);
+  const openId = user ? location?.params.get("candidate") ?? null : null;
+  const openMode: CandidateScreen["mode"] = location?.params.get("view") === "edit" ? "edit" : "profile";
+  const openContext: CandidateReadContext | undefined =
+    location?.params.get("via") === "job-orders" ? "job-orders" : undefined;
+  const screen = useMemo<CandidateScreen | null>(
+    () => (openId ? { mode: openMode, candidateId: openId, readContext: openContext } : null),
+    [openContext, openId, openMode],
+  );
   // The whole record for whichever candidate a screen is open on. Fetched per
   // candidate because the list no longer carries the full profile — and it has
   // to be the whole record before the editor may open, or a save would write
@@ -301,19 +340,10 @@ export default function Home() {
     };
   }, [canReadInbox, inboxNonce]);
 
-  // The path is the page state. Native history updates keep this large client
-  // workspace mounted, while Back/Forward changes `pathname` and therefore the
-  // rendered destination without maintaining a second copy in React state.
+  // The address is the page state. Native history updates keep this large
+  // client workspace mounted, while Back/Forward changes the address and
+  // therefore what is rendered, without a second copy in React state.
   const routeTab = navIdFromPath(pathname) ?? "overview";
-
-  useEffect(() => {
-    const closeTransientScreen = () => {
-      setScreen(null);
-      setUsersOpenCreate(false);
-    };
-    window.addEventListener("popstate", closeTransientScreen);
-    return () => window.removeEventListener("popstate", closeTransientScreen);
-  }, []);
 
   // A bookmarked route may be valid application-wide but unavailable to the
   // signed-in account. Render the role's safe landing page and correct the URL
@@ -322,7 +352,7 @@ export default function Home() {
     if (!user || !reachableTabs) return;
     if (reachableTabs.has(routeTab)) return;
     const fallback = defaultNavFor(user.role, user.pages);
-    window.history.replaceState(null, "", navPath(fallback));
+    navigate(navPath(fallback), { replace: true });
   }, [reachableTabs, routeTab, user]);
 
   // ---- helpers ---------------------------------------------------------- //
@@ -415,7 +445,7 @@ export default function Home() {
   // then sends the account to its own permitted landing page.
   useEffect(() => {
     if (checking || user || pathname === "/") return;
-    window.history.replaceState(null, "", "/");
+    navigate("/", { replace: true });
   }, [checking, pathname, user]);
 
   const handleSignOut = useCallback(() => {
@@ -434,8 +464,8 @@ export default function Home() {
     // it intact.
     // So the next session opens with its own connect banner.
     bootLoggedRef.current = false;
-    setScreen(null);
-    window.history.replaceState(null, "", "/");
+    forgetRoutes();
+    navigate("/", { replace: true });
   }, []);
 
   // ---- bootstrap -------------------------------------------------------- //
@@ -710,19 +740,14 @@ export default function Home() {
   }, [openCandidateId, detailNonce, candidateReadContext]);
 
   const handleNavigate = useCallback(
-    (next: NavId) => {
+    (next: NavId, params = "") => {
       // Internal dashboard cards may suggest another destination. Treat them
       // exactly like the rail: if it was not granted, the click learns nothing
       // and opens nothing.
       if (!reachableTabs?.has(next)) return;
-      const nextPath = navPath(next);
-      if (pathname !== nextPath) window.history.pushState(null, "", nextPath);
-      // Leaving for another destination closes whichever candidate screen was
-      // open, so coming back lands on the list rather than mid-edit.
-      setScreen(null);
-      // Any ordinary navigation clears the create-user request below, so only
-      // the click that made it opens User Management on its form.
-      setUsersOpenCreate(false);
+      // The page's plain address: whatever was open on it (a candidate, a job
+      // order) is closed, and is one Back away.
+      navigate(`${navPath(next)}${params}`);
       // Only when what is held has gone stale, on the same rule the
       // visibility handler above uses. Every click on Candidates used to
       // re-download the whole directory — megabytes of it on a real pool —
@@ -731,7 +756,7 @@ export default function Home() {
         void refreshCandidates();
       }
     },
-    [pathname, reachableTabs, refreshCandidates],
+    [reachableTabs, refreshCandidates],
   );
 
   /**
@@ -742,8 +767,7 @@ export default function Home() {
    * rather than duplicating a second, thinner create path on the staff screen.
    */
   const handleCreateStaff = useCallback(() => {
-    handleNavigate("users");
-    setUsersOpenCreate(true);
+    handleNavigate("users", "?section=create");
   }, [handleNavigate]);
 
   // ---- pipeline run ----------------------------------------------------- //
@@ -902,7 +926,12 @@ export default function Home() {
       // confirmed by the record itself rather than by a toast alone — re-read
       // from the API, because what is stored under this id has just changed.
       setDetailNonce((n) => n + 1);
-      setScreen((current) => ({ ...current, mode: "profile", candidateId }));
+      // Only if the editor is still what is open: a slow save must not pull the
+      // reader back from wherever they have gone since.
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("candidate") === candidateId && params.get("view") === "edit") {
+        returnTo(hrefWith({ view: null }));
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Connection error saving profile.";
       // The reason, not just the fact: "Failed to save" alone left a reviewer
@@ -1035,7 +1064,9 @@ export default function Home() {
       await deleteCandidateAPI(candidateId);
       showToast("Candidate permanently deleted from MongoDB Atlas.", "success");
       dropCandidateLogs(candidateId);
-      setScreen(null);
+      if (new URLSearchParams(window.location.search).get("candidate") === candidateId) {
+        returnTo(hrefWith(CANDIDATE_PARAMS));
+      }
       const remaining = await refreshCandidates();
       // The deletion is reported on the dashboard trace, not in the candidate's
       // own history, which has just been dropped along with the record. It also
@@ -1062,22 +1093,17 @@ export default function Home() {
   };
 
   // ---- candidate screens -------------------------------------------------- //
-  /** Keep an allocated review in its queue; directory browsing returns there. */
-  const listTab: NavId = currentTab === "assigned-candidates" ? "assigned-candidates" : "candidates";
-
-  const openScreen = (mode: CandidateScreen["mode"], candidateId: string, readContext?: CandidateReadContext) => {
-    if (readContext === "job-orders") {
-      // Keep the order mounted at its existing URL. A history entry lets the
-      // browser's Back button close the profile just like the on-screen one.
-      if (screen?.readContext !== "job-orders") {
-        window.history.pushState({ jobOrderCandidate: true }, "", window.location.href);
-      }
-    } else {
-      const listPath = navPath(listTab);
-      if (pathname !== listPath) window.history.pushState(null, "", listPath);
-    }
-    setScreen({ mode, candidateId, readContext });
-  };
+  /**
+   * Open a candidate over the page the reader is on, so Back is that page.
+   * `replace` is for moving along a queue: Back from the fifth profile of a run
+   * is the queue, not the fourth profile.
+   */
+  const openScreen = (
+    mode: CandidateScreen["mode"],
+    candidateId: string,
+    readContext?: CandidateReadContext,
+    replace = false,
+  ) => navigate(candidateHref(candidateId, mode, readContext), { replace });
 
   /**
    * Open a candidate's full screen — profile and, for staff, the verdict form.
@@ -1087,8 +1113,8 @@ export default function Home() {
    * stops that profile's SLA clock, which is why the stamp lives here rather
    * than in the queue — this is the moment the résumé is actually on screen.
    */
-  const handleOpenCandidate = (candidate: CandidateRecord, readContext?: CandidateReadContext) => {
-    openScreen("profile", candidate.id, readContext);
+  const handleOpenCandidate = (candidate: CandidateRecord, readContext?: CandidateReadContext, replace = false) => {
+    openScreen("profile", candidate.id, readContext, replace);
     appendCandidateLog(candidate.id, "Viewed", `Executive profile opened.`, "info", user?.email);
 
     if (user?.role !== "staff" || candidate.assigned_staff_id !== user.id) return;
@@ -1113,12 +1139,10 @@ export default function Home() {
     handleNavigate("candidate-entry");
   };
 
-  const closeScreen = () => {
-    if (screen?.readContext === "job-orders" && window.history.state?.jobOrderCandidate) {
-      window.history.back();
-    }
-    setScreen(null);
-  };
+  /** The page underneath the open candidate. */
+  const closeScreen = () => returnTo(hrefWith(CANDIDATE_PARAMS));
+  /** The screen's Back button: wherever the reader came from. */
+  const leaveScreen = () => goBack(hrefWith(CANDIDATE_PARAMS));
 
   /**
    * The profile a reviewer should see next, excluding whatever is on screen:
@@ -1214,7 +1238,7 @@ export default function Home() {
 
       if (following) {
         showToast(`Saved. Opening ${candidateNameOf(following)}.`, "success");
-        handleOpenCandidate(following);
+        handleOpenCandidate(following, undefined, true);
       } else {
         showToast(
           complete ? "Saved and review completed." : advance ? "Saved — nothing else is waiting." : "Evaluation saved.",
@@ -1256,9 +1280,7 @@ export default function Home() {
     screenCandidate && (user?.role !== "staff" || screenCandidate.assigned_staff_id === user.id),
   );
   const canReviewCandidate = canReadCandidates && ownsCandidate;
-  const candidateBackLabel = candidateReadContext === "job-orders"
-    ? "Back to job order"
-    : currentTab === "assigned-candidates" ? "Back to assigned candidates" : "Back to candidates";
+  const candidateBackLabel = screen ? `Back to ${placeName(location?.from ?? hrefWith(CANDIDATE_PARAMS))}` : "Back";
 
   const meta = screen ? CANDIDATE_SCREEN_META[screen.mode] : NAV_META[currentTab];
 
@@ -1316,7 +1338,7 @@ export default function Home() {
         onSuccess={(u) => {
           setUser(u);
           const landing = defaultNavFor(u.role, u.pages);
-          window.history.replaceState(null, "", navPath(landing));
+          navigate(navPath(landing), { replace: true });
         }}
       />
     );
@@ -1407,7 +1429,7 @@ export default function Home() {
                 key={`${candidateReadContext ?? "candidates"}:${screenCandidate.id}`}
                 candidate={screenCandidate}
                 verifying={verifying}
-                onBack={closeScreen}
+                onBack={leaveScreen}
                 backLabel={candidateBackLabel}
                 readContext={candidateReadContext}
                 onEdit={canReviewCandidate ? () => handleEditCandidate(screenCandidate) : undefined}
@@ -1464,7 +1486,7 @@ export default function Home() {
                 candidate={screenCandidate}
                 saving={saving}
                 verifying={verifying}
-                onBack={closeScreen}
+                onBack={leaveScreen}
                 backLabel={candidateBackLabel}
                 onSave={handleSave}
                 onVerify={user?.role === "admin" ? handleVerify : undefined}
@@ -1483,7 +1505,7 @@ export default function Home() {
                   <>
                     <h3 className="db-card-title">Could not open this candidate</h3>
                     <p className="db-card-sub">{detailError}</p>
-                    <button type="button" className="db-btn" onClick={closeScreen}>
+                    <button type="button" className="db-btn" onClick={leaveScreen}>
                       {candidateBackLabel}
                     </button>
                   </>
@@ -1544,7 +1566,6 @@ export default function Home() {
                   <UserManagementScreen
                     onActivity={announceActivity}
                     currentUserId={user?.id}
-                    openCreate={usersOpenCreate}
                     onUserUpdated={(updated) => setUser((current) => current?.id === updated.id
                       ? { ...current, email: updated.email, name: updated.name }
                       : current)}

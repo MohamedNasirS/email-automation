@@ -8,6 +8,7 @@ import { isVerified, needsReview } from "@/lib/dashboardMetrics";
 import { candidateNameOf, formatDateFull, formatInt, initialsOf } from "@/lib/format";
 import { useIsMounted } from "@/lib/useIsMounted";
 import type { NavId } from "@/lib/nav";
+import { useRouteState } from "@/lib/route";
 import type { CandidateRecord } from "@/lib/api";
 import type { LogEntry } from "@/components/dashboard/ActivityLog";
 import styles from "./OverviewScreen.module.css";
@@ -106,8 +107,8 @@ function RankedBars({ items, empty, colors = COLORS }: { items: { label: string;
 }
 
 export default function OverviewScreen({ candidates, onNavigate, onOpenCandidate }: OverviewScreenProps) {
-  const [period, setPeriod] = useState<Period>("year");
-  const [query, setQuery] = useState("");
+  const [period, setPeriod] = useRouteState<Period>("overview.period", "year");
+  const [query, setQuery] = useRouteState("overview.query", "");
   const [anchor] = useState(() => new Date());
   const mounted = useIsMounted();
   const metrics = useMemo(() => {

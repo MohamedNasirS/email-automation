@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { formatInt, formatDateFull, initialsOf } from "@/lib/format";
 import { agentSourceLabel, humanizeKey } from "@/lib/candidateProfile";
+import { useRouteState } from "@/lib/route";
 import Select from "@/components/ui/Select";
 import { useModalFocus } from "@/components/ui/useModalFocus";
 import {
@@ -355,15 +356,16 @@ export default function CandidatesView({
   onAssignmentChanged,
   onToast,
 }: CandidatesViewProps) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<TalentFilter>("all");
-  const [assignmentFilter, setAssignmentFilter] = useState<"all" | "assigned" | "unassigned">("all");
-  const [ownerFilter, setOwnerFilter] = useState("all");
-  const [industryFilter, setIndustryFilter] = useState("all");
-  const [experienceFilter, setExperienceFilter] = useState("all");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(12);
-  const [view, setView] = useState<"table" | "cards">("table");
+  const scope = assignedOnly ? "assigned" : "candidates";
+  const [query, setQuery] = useRouteState(`${scope}.query`, "");
+  const [filter, setFilter] = useRouteState<TalentFilter>(`${scope}.filter`, "all");
+  const [assignmentFilter, setAssignmentFilter] = useRouteState<"all" | "assigned" | "unassigned">(`${scope}.assignmentFilter`, "all");
+  const [ownerFilter, setOwnerFilter] = useRouteState(`${scope}.ownerFilter`, "all");
+  const [industryFilter, setIndustryFilter] = useRouteState(`${scope}.industryFilter`, "all");
+  const [experienceFilter, setExperienceFilter] = useRouteState(`${scope}.experienceFilter`, "all");
+  const [currentPage, setCurrentPage] = useRouteState(`${scope}.currentPage`, 1);
+  const [pageSize, setPageSize] = useRouteState(`${scope}.pageSize`, 12);
+  const [view, setView] = useRouteState<"table" | "cards">(`${scope}.view`, "table");
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   // Candidates whose long remarks are opened out in the list.
   const [openRemarks, setOpenRemarks] = useState<ReadonlySet<string>>(() => new Set());
@@ -385,7 +387,7 @@ export default function CandidatesView({
   // it is how a candidate is handed to someone on another country desk.
   const [countryOptions, setCountryOptions] = useState<string[]>([]);
   const [assignmentDestination, setAssignmentDestination] = useState("");
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "added", dir: "desc" });
+  const [sort, setSort] = useRouteState<{ key: SortKey; dir: SortDir }>(`${scope}.sort`, { key: "added", dir: "desc" });
 
   const assignmentDialogRef = useModalFocus<HTMLDivElement>(Boolean(assigning), () => {
     if (!assignmentSaving) setAssigning(null);

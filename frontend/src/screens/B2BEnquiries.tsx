@@ -42,6 +42,7 @@ import {
   type B2BEnquiryRecord,
 } from "@/lib/api";
 import { CACHE_KEYS, readCache, writeCache } from "@/lib/localCache";
+import { useResetOn, useRouteParam, useRouteState } from "@/lib/route";
 
 /**
  * B2B Enquiries — what an agent asked for, before it is a job the agency owns.
@@ -208,11 +209,11 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey>("recent");
+  const [statusFilter, setStatusFilter] = useRouteState<StatusFilter>("b2b.statusFilter", "all");
+  const [searchQuery, setSearchQuery] = useRouteState("b2b.searchQuery", "");
+  const [sortKey, setSortKey] = useRouteState<SortKey>("b2b.sortKey", "recent");
 
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useRouteParam("enquiry");
   /** The detail dialog has two faces: what was asked for, and the order it is
    *  becoming. One dialog rather than two, because converting is a reading of
    *  the enquiry and the recruiter needs it in front of them while they do it. */
@@ -224,6 +225,15 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
+
+  // Back and Forward change which enquiry is open without going through
+  // `openDetail`: the new one starts on its reading side, with nothing left
+  // over from the last one.
+  useResetOn(openId, () => {
+    setDetailMode("read");
+    setConfirmDeleteId(null);
+    setFormError("");
+  });
 
   /**
    * When this screen was opened, read once.
@@ -461,7 +471,7 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
       });
       activity(`Deleted B2B enquiry ${enquiry.id} from ${displayName(enquiry)}.`, "warn");
       setConfirmDeleteId(null);
-      if (openId === enquiry.id) setOpenId(null);
+      if (openId === enquiry.id) setOpenId("", { keepScroll: true });
     } catch (err) {
       setFormError((err as Error)?.message || "Could not delete this enquiry.");
     } finally {
@@ -482,14 +492,14 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
   };
 
   const openDetail = (enquiry: B2BEnquiryRecord) => {
-    setOpenId(enquiry.id);
+    setOpenId(enquiry.id, { keepScroll: true });
     setDetailMode("read");
     setConvertForm(convertDefaults(enquiry));
     setFormError("");
   };
 
   const closeDetail = () => {
-    setOpenId(null);
+    setOpenId("", { keepScroll: true });
     setDetailMode("read");
     setFormError("");
   };

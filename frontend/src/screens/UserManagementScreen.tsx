@@ -44,6 +44,7 @@ import TimePicker from "@/components/ui/TimePicker";
 import { useModalFocus } from "@/components/ui/useModalFocus";
 import { initialsOf, timeAgo } from "@/lib/format";
 import { isEmployeeRole, roleLabel } from "@/lib/roles";
+import { useRouteParam, useRouteState } from "@/lib/route";
 import {
   assignWorkTiming,
   createUserAPI,
@@ -218,34 +219,29 @@ interface Props {
   onUserUpdated?: (user: ManagedUser) => void;
   /** The signed-in admin, so the screen can refuse to let them lock themselves out. */
   currentUserId?: string;
-  /**
-   * Open straight onto the create form.
-   *
-   * Set when the admin arrived by asking for a new account somewhere else —
-   * "Add staff" on the staff console — so the click that expressed the intent
-   * lands on the form rather than on the roster with the form one click away.
-   *
-   * Read once, at mount: the shell unmounts this screen whenever the rail moves
-   * elsewhere, so a later, ordinary visit to User Management mounts it afresh
-   * with the flag already cleared and opens on the roster.
-   */
-  openCreate?: boolean;
 }
 
 export default function UserManagementScreen({
   onActivity,
   onUserUpdated,
   currentUserId,
-  openCreate = false,
 }: Props) {
-  const [section, setSection] = useState<Section>(openCreate ? "create" : "manage");
+  // In the address, so "Add staff" on the staff console can open the form itself.
+  const [sectionParam, setSectionParam] = useRouteParam("section");
+  const section: Section = sectionParam === "create" ? "create" : "manage";
+  const setSection = useCallback(
+    (next: Section) => setSectionParam(next === "create" ? "create" : "", { keepScroll: true }),
+    [setSectionParam],
+  );
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [pages, setPages] = useState<string[]>([]);
   const [actions, setActions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<ManagedUser | null>(null);
-  const [branchFilter, setBranchFilter] = useState("");
+  const [editingId, setEditingId] = useRouteParam("user");
+  const editing = users.find((user) => user.id === editingId) ?? null;
+  const setEditing = (user: ManagedUser | null) => setEditingId(user?.id ?? "", { keepScroll: true });
+  const [branchFilter, setBranchFilter] = useRouteState("users.branchFilter", "");
   const branches = useBranches();
 
   const say = useCallback(

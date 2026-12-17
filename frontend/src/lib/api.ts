@@ -1135,37 +1135,6 @@ export function setAttendanceLeave(payload: {
   });
 }
 
-/** An administrator's correction of one employee's status for one date. */
-export function overrideAttendanceStatus(payload: {
-  employee_id: string;
-  attendance_date: string;
-  status: string;
-  reason: string;
-}): Promise<{ status: string }> {
-  return request("/attendance/adjustments", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, kind: "status_override" }),
-  });
-}
-
-export interface StatusOverrideRecord {
-  id: string;
-  employee_id: string;
-  employee_name: string;
-  attendance_date: string;
-  status: string | null;
-  previous_status: string | null;
-  reason: string;
-  changed_by: string;
-  changed_at: string | null;
-}
-
-export function fetchStatusOverrides(employeeId?: string): Promise<{ items: StatusOverrideRecord[] }> {
-  const query = employeeId ? `?employee_id=${encodeURIComponent(employeeId)}` : "";
-  return request(`/attendance/status-overrides${query}`, { cache: "no-store" });
-}
-
 /**
  * What a finance manager's edit sets a day to. Present, work from home and
  * official duty pay the full day; absent deducts it; `calculated` works the

@@ -52,6 +52,7 @@ import {
   type CallStatus,
 } from "@/lib/api";
 import { initialsOf, timeAgo } from "@/lib/format";
+import { useRouteParam, useRouteState } from "@/lib/route";
 import { roleLabel } from "@/lib/roles";
 import styles from "./CallTracking.module.css";
 
@@ -708,9 +709,16 @@ type LogStatus = NonNullable<CallLogFilters["status"]> | "";
 type LogDirection = NonNullable<CallLogFilters["direction"]> | "";
 
 export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTrackingScreenProps) {
-  const [preset, setPreset] = useState<Preset>("7d");
-  const [range, setRange] = useState(() => presetRange("7d"));
-  const [userId, setUserId] = useState("");
+  const [preset, setPreset] = useRouteState<Preset>("calls.preset", "7d");
+  // Only dates picked by hand are kept. "Last 7 days" is worked out again, so
+  // coming back to this page tomorrow does not show yesterday's week.
+  const [picked, setPicked] = useRouteState<{ from: string; to: string } | null>("calls.picked", null);
+  const range = useMemo(
+    () => (preset !== "custom" ? presetRange(preset) : picked ?? presetRange("7d")),
+    [picked, preset],
+  );
+  /** Whose calls these are. Choosing a person is a step Back returns from. */
+  const [userId, setUserId] = useRouteParam("person");
   const [reloadKey, setReloadKey] = useState(0);
 
   const [data, setData] = useState<CallAnalytics | null>(null);
@@ -721,14 +729,14 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
   /** Everyone who can carry a phone, kept from the last whole-team read for the person picker. */
   const [roster, setRoster] = useState<{ id: string; name: string; calls: number }[]>([]);
 
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "calls", desc: true });
+  const [sort, setSort] = useRouteState<{ key: SortKey; desc: boolean }>("calls.sort", { key: "calls", desc: true });
 
-  const [logStatus, setLogStatus] = useState<LogStatus>("");
-  const [logDirection, setLogDirection] = useState<LogDirection>("");
-  const [logOutcome, setLogOutcome] = useState("");
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(0);
+  const [logStatus, setLogStatus] = useRouteState<LogStatus>("calls.logStatus", "");
+  const [logDirection, setLogDirection] = useRouteState<LogDirection>("calls.logDirection", "");
+  const [logOutcome, setLogOutcome] = useRouteState("calls.logOutcome", "");
+  const [search, setSearch] = useRouteState("calls.search", "");
+  const [query, setQuery] = useRouteState("calls.query", "");
+  const [page, setPage] = useRouteState("calls.page", 0);
   const [log, setLog] = useState<{ total: number; items: CallLogRow[] } | null>(null);
   const [logLoadedKey, setLogLoadedKey] = useState<string | null>(null);
   const [logError, setLogError] = useState<string | null>(null);
@@ -771,13 +779,16 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
   }, [range.from, range.to, userId, requestKey]);
 
   // The search box waits for a pause in typing before it asks the server.
+  // Nothing to do when it already has: returning to the page must not send the
+  // log back to its first page.
   useEffect(() => {
+    if (search.trim() === query) return;
     const timer = window.setTimeout(() => {
       setQuery(search.trim());
       setPage(0);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [query, search, setPage, setQuery]);
 
   const filters: CallLogFilters = useMemo(() => ({
     date_from: range.from,
@@ -810,27 +821,27 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
   }, [filters, page, logKey]);
 
   const choosePreset = (next: Preset) => {
+    // "Custom" starts from the dates on screen.
+    if (next === "custom") setPicked(range);
     setPreset(next);
-    if (next !== "custom") setRange(presetRange(next));
     setPage(0);
   };
 
   const chooseDay = (field: "from" | "to", value: string) => {
     if (!value) return;
-    setRange((current) => {
-      const next = { ...current, [field]: value };
-      // A start after the end, or an end before the start, moves the other one with it.
-      if (next.from > next.to) {
-        if (field === "from") next.to = next.from;
-        else next.from = next.to;
-      }
-      return next;
-    });
+    const next = { ...range, [field]: value };
+    // A start after the end, or an end before the start, moves the other one with it.
+    if (next.from > next.to) {
+      if (field === "from") next.to = next.from;
+      else next.from = next.to;
+    }
+    setPicked(next);
     setPage(0);
   };
 
   const choosePerson = (id: string) => {
-    setUserId(id);
+    // From one person to the next is the same step: Back is the whole team.
+    setUserId(id, { keepScroll: true, replace: Boolean(userId && id) });
     setPage(0);
   };
 

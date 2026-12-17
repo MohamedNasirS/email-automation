@@ -45,6 +45,7 @@ import {
 } from "@/lib/api";
 import Select from "@/components/ui/Select";
 import { formatInt, initialsOf, timeAgo } from "@/lib/format";
+import { useRouteState } from "@/lib/route";
 
 interface StaffDashboardProps {
   /** Only the signed-in staff member's allocated candidates. */
@@ -158,9 +159,9 @@ export default function StaffDashboard({
   onToast,
   onOpenCandidate,
 }: StaffDashboardProps) {
-  const [filter, setFilter] = useState<QueueFilter>("all");
-  const [sort, setSort] = useState<QueueSort>("sla");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useRouteState<QueueFilter>("queue.filter", "all");
+  const [sort, setSort] = useRouteState<QueueSort>("queue.sort", "sla");
+  const [query, setQuery] = useRouteState("queue.query", "");
   const [slaHours, setSlaHours] = useState(DEFAULT_SLA_HOURS);
   /**
    * The ids the server considers overdue, from the same sweep the admin console

@@ -51,6 +51,7 @@ import {
   listCountriesAPI,
 } from "@/lib/api";
 import { CACHE_KEYS, readCache, writeCache } from "@/lib/localCache";
+import { useRouteState } from "@/lib/route";
 
 /**
  * What kind of party this is.
@@ -282,11 +283,11 @@ export default function SourcingHub({ onActivity }: SourcingHubProps) {
     [onActivity],
   );
 
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey>("recent");
-  const [liveOnly, setLiveOnly] = useState(false);
-  const [countryFilter, setCountryFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useRouteState<TypeFilter>("sourcing.typeFilter", "all");
+  const [searchQuery, setSearchQuery] = useRouteState("sourcing.searchQuery", "");
+  const [sortKey, setSortKey] = useRouteState<SortKey>("sourcing.sortKey", "recent");
+  const [liveOnly, setLiveOnly] = useRouteState("sourcing.liveOnly", false);
+  const [countryFilter, setCountryFilter] = useRouteState("sourcing.countryFilter", "all");
 
   const [records, setRecords] = useState<SourcingRecord[]>(INITIAL_RECORDS);
   const [loading, setLoading] = useState(true);

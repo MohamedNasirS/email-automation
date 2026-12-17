@@ -19,6 +19,7 @@ import CallLink from "@/components/CallLink";
 import Select from "@/components/ui/Select";
 import { completeCallbackAPI, listTasksAPI, type CallbackTask, type CallbackTasksResponse } from "@/lib/api";
 import { formatDayLong, initialsOf } from "@/lib/format";
+import { useRouteState } from "@/lib/route";
 
 /**
  * The follow-up list: every candidate somebody rang who did not pick up, or
@@ -114,11 +115,11 @@ export default function TasksScreen({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"all" | StateKey>("all");
+  const [filter, setFilter] = useRouteState<"all" | StateKey>("tasks.filter", "all");
   /** When the list was last read: the clock the "due in" times are measured against. */
   const [readAt, setReadAt] = useState(() => Date.now());
-  const [owner, setOwner] = useState("ALL");
-  const [query, setQuery] = useState("");
+  const [owner, setOwner] = useRouteState("tasks.owner", "ALL");
+  const [query, setQuery] = useRouteState("tasks.query", "");
   /** The candidate whose call back is being closed, while the request is out. */
   const [closing, setClosing] = useState<string | null>(null);
 

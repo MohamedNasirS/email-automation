@@ -59,6 +59,7 @@ import {
   type InboxView,
 } from "@/lib/inbox";
 import { subscribeRealtime } from "@/lib/realtime";
+import { useRouteParam, useRouteState } from "@/lib/route";
 import type { AuthUser, CandidateRecord } from "@/types";
 
 import styles from "./Inbox.module.css";
@@ -165,11 +166,11 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
   const [numbersLoaded, setNumbersLoaded] = useState(false);
   const [numbersKey, setNumbersKey] = useState(0);
 
-  const [numberFilter, setNumberFilter] = useState(ALL_NUMBERS);
-  const [view, setView] = useState<InboxView>("all");
-  const [query, setQuery] = useState("");
+  const [numberFilter, setNumberFilter] = useRouteState("inbox.numberFilter", ALL_NUMBERS);
+  const [view, setView] = useRouteState<InboxView>("inbox.view", "all");
+  const [query, setQuery] = useRouteState("inbox.query", "");
   /** `query`, once the typing has paused. */
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => query.trim());
 
   /** The chats on screen, by the number they are on. */
   const [lists, setLists] = useState<Record<string, NumberChats>>({});
@@ -179,7 +180,16 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
   /** The numbers whose sections are folded away. */
   const [folded, setFolded] = useState(readFolded);
 
-  const [selected, setSelected] = useState<InboxChat | null>(null);
+  /** Which chat is open, from the address: Back closes it, a reload keeps it. */
+  const [chatId, setChatId] = useRouteParam("chat");
+  /** That chat as last read. Kept apart from the lists, which a filter can take it out of. */
+  const [opened, setOpened] = useState<InboxChat | null>(null);
+  const listed =
+    chatId && opened?.id !== chatId
+      ? Object.values(lists).flatMap((list) => list.items).find((row) => row.id === chatId)
+      : undefined;
+  if (listed) setOpened(listed);
+  const selected = listed ?? (opened && opened.id === chatId ? opened : null);
   const [busy, setBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(min-width: 1320px)").matches,
@@ -188,6 +198,7 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
   const [now, setNow] = useState(() => Date.now());
 
   const selectedId = selected?.id ?? null;
+  const closeChat = useCallback(() => setChatId("", { keepScroll: true }), [setChatId]);
 
   /**
    * What a number is called on this screen: its own name, else the staff member
@@ -333,7 +344,7 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
         setChatsError(failed.length === results.length ? failed[0].error : "");
         // The open chat may have changed while this screen was not listening.
         const fresh = results.flatMap((row) => row.page?.items ?? []);
-        setSelected((current) => fresh.find((row) => row.id === current?.id) ?? current);
+        setOpened((current) => fresh.find((row) => row.id === current?.id) ?? current);
       })
       .finally(() => {
         if (!cancelled) setChatsLoading(false);
@@ -393,10 +404,11 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
         if (!home) return all;
         return { ...all, [home]: { ...all[home], items: all[home].items.filter((row) => row.id !== chatId) } };
       });
-      setSelected((open) => (open?.id === chatId ? null : open));
+      setOpened((open) => (open?.id === chatId ? null : open));
+      if (current.selectedId === chatId) closeChat();
       return;
     }
-    setSelected((open) => (open?.id === chat.id ? chat : open));
+    setOpened((open) => (open?.id === chat.id ? chat : open));
     setLists((all) => {
       const list = all[chat.number_id];
       // A number this list is not showing, or has not read yet: its own read brings the chat.
@@ -413,7 +425,7 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
         : (listed ? list.items.map((row) => (row.id === chat.id ? chat : row)) : [chat, ...list.items]).sort(byRecent);
       return { ...all, [chat.number_id]: { ...list, items } };
     });
-  }, []);
+  }, [closeChat]);
 
   // ---- marking read ------------------------------------------------------ //
   const readTimer = useRef<number | null>(null);
@@ -439,6 +451,25 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
     [],
   );
 
+  // The address names a chat that is in none of the lists: a reload, a link, or
+  // Back to a chat the filters have since left out. It is read by itself.
+  const missing = chatId && !selected ? chatId : null;
+  useEffect(() => {
+    if (!missing) return;
+    let cancelled = false;
+    getInboxChat(missing)
+      .then((chat) => {
+        if (!cancelled) setOpened(chat);
+      })
+      .catch(() => {
+        // Deleted since, or on a number this account no longer sees.
+        if (!cancelled) closeChat();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [closeChat, missing]);
+
   // A chat left open in a background tab is read when the tab is looked at again.
   const unreadOpen = selected && selected.unread_count > 0 ? selected.id : null;
   useEffect(() => {
@@ -449,6 +480,15 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [markRead, unreadOpen]);
+
+  // Opening a chat reads it, however it was opened: a click, Back, or a link.
+  // Once per opening: what arrives afterwards is the live handler's to mark.
+  const readOnOpen = useRef<string | null>(null);
+  useEffect(() => {
+    if (readOnOpen.current === selectedId) return;
+    readOnOpen.current = selectedId;
+    if (unreadOpen) markRead(unreadOpen);
+  }, [markRead, selectedId, unreadOpen]);
 
   // ---- live updates ------------------------------------------------------ //
   const numbersTimer = useRef<number | null>(null);
@@ -527,10 +567,14 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
   // ---- acting on the open chat ------------------------------------------- //
   const open = useCallback(
     (chat: InboxChat) => {
-      setSelected(chat);
+      setOpened(chat);
+      // The first chat is a step Back returns from. Moving between chats is not:
+      // Back from the tenth one read is the page before the inbox's chats, not
+      // the ninth.
+      setChatId(chat.id, { keepScroll: true, replace: Boolean(chatId) });
       if (chat.unread_count > 0) markRead(chat.id);
     },
-    [markRead],
+    [chatId, markRead, setChatId],
   );
 
   const change = useCallback(
@@ -898,7 +942,7 @@ export default function InboxScreen({ user, candidates, onOpenCandidate, onToast
         {selected ? (
           <>
             <header className={styles.threadHead}>
-              <button type="button" className={`${styles.iconBtn} ${styles.back}`} aria-label="Back to chats" onClick={() => setSelected(null)}>
+              <button type="button" className={`${styles.iconBtn} ${styles.back}`} aria-label="Back to chats" onClick={closeChat}>
                 <ChevronLeft size={18} />
               </button>
               <span className={styles.avatar} aria-hidden="true">{initialsOf(selected.name, "#")}</span>

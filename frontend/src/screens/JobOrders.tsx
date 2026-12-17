@@ -58,6 +58,7 @@ import {
   type CandidateRecord,
 } from "@/lib/api";
 import { CACHE_KEYS, readCache, writeCache } from "@/lib/localCache";
+import { useResetOn, useRouteParam, useRouteState } from "@/lib/route";
 
 // Defined in `@/types` so `lib/api` and `SourcingHub` share one definition of
 // what a job order is; re-exported here because both already import it by this
@@ -565,11 +566,11 @@ export default function JobOrders({
     [onActivity],
   );
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useRouteState("jobs.searchQuery", "");
   const [orders, setOrders] = useState<JobOrderRecord[]>(DEFAULT_JOB_ORDERS);
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "OVERDUE" | JobOrderStatus>("ALL");
-  const [orderClientFilter, setOrderClientFilter] = useState("ALL");
-  const [orderCountryFilter, setOrderCountryFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useRouteState<"ALL" | "OVERDUE" | JobOrderStatus>("jobs.statusFilter", "ALL");
+  const [orderClientFilter, setOrderClientFilter] = useRouteState("jobs.orderClientFilter", "ALL");
+  const [orderCountryFilter, setOrderCountryFilter] = useRouteState("jobs.orderCountryFilter", "ALL");
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [fetchingCandidates, setFetchingCandidates] = useState(true);
 
@@ -605,7 +606,9 @@ export default function JobOrders({
     [orders],
   );
 
-  const [selectedOrder, setSelectedOrder] = useState<JobOrderRecord | null>(null);
+  // Read from the list by id, so an edit to the list is an edit to the open order.
+  const [orderId, setOrderId] = useRouteParam("order");
+  const selectedOrder = useMemo(() => orders.find((order) => order.id === orderId) ?? null, [orderId, orders]);
 
   const [fetchedCandidates, setFetchedCandidates] = useState<CandidateRecord[]>([]);
   const dbCandidates = fetchingCandidates ? initialCandidates : fetchedCandidates;
@@ -646,7 +649,7 @@ export default function JobOrders({
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   // Candidate matching filter + sort state
-  const [matchFilter, setMatchFilter] = useState<"ALL" | "TOP" | "SUBMITTED" | "ROLE">("ALL");
+  const [matchFilter, setMatchFilter] = useRouteState<"ALL" | "TOP" | "SUBMITTED" | "ROLE">("jobs.matchFilter", "ALL");
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   // Submitting and unsubmitting both ask first.
   const [confirmSubmission, setConfirmSubmission] = useState<{
@@ -654,12 +657,20 @@ export default function JobOrders({
     orderId: string;
     candidateId: string;
   } | null>(null);
-  const [matchSort, setMatchSort] = useState<"SCORE" | "EXP" | "NAME">("SCORE");
-  const [showWeakMatches, setShowWeakMatches] = useState(false);
+  const [matchSort, setMatchSort] = useRouteState<"SCORE" | "EXP" | "NAME">("jobs.matchSort", "SCORE");
+  const [showWeakMatches, setShowWeakMatches] = useRouteState("jobs.showWeakMatches", false);
 
-  const [skillFilter, setSkillFilter] = useState<string[]>([]);
-  const [skillMode, setSkillMode] = useState<"ANY" | "ALL">("ANY");
+  const [skillFilter, setSkillFilter] = useRouteState<string[]>("jobs.skillFilter", []);
+  const [skillMode, setSkillMode] = useRouteState<"ANY" | "ALL">("jobs.skillMode", "ANY");
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+
+  // Back and Forward change the open order underneath whatever is open over it.
+  useResetOn(orderId, () => {
+    setIsEditModalOpen(false);
+    setEditingOrder(null);
+    setConfirmSubmission(null);
+    setSkillMenuOpen(false);
+  });
 
   // Form state
   const [selectedClient, setSelectedClient] = useState("");
@@ -888,9 +899,6 @@ export default function JobOrders({
     updateJobOrderAPI(updated.id, updated).catch(() => {});
     const newOrders = orders.map((ord) => (ord.id === updated.id ? updated : ord));
     saveOrdersToStorage(newOrders);
-    if (selectedOrder?.id === updated.id) {
-      setSelectedOrder(updated);
-    }
     closeEditModal();
   };
 
@@ -909,9 +917,6 @@ export default function JobOrders({
     updateJobOrderAPI(updated.id, updated).catch(() => {});
     const newOrders = orders.map((ord) => (ord.id === updated.id ? updated : ord));
     saveOrdersToStorage(newOrders);
-    if (selectedOrder?.id === updated.id) {
-      setSelectedOrder(updated);
-    }
   };
 
   const handleToggleCloseOrder = (item: JobOrderRecord) => {
@@ -927,9 +932,6 @@ export default function JobOrders({
     updateJobOrderAPI(updated.id, updated).catch(() => {});
     const newOrders = orders.map((ord) => (ord.id === updated.id ? updated : ord));
     saveOrdersToStorage(newOrders);
-    if (selectedOrder?.id === updated.id) {
-      setSelectedOrder(updated);
-    }
   };
 
   const candidateLabel = (candidateId: string) =>
@@ -945,7 +947,6 @@ export default function JobOrders({
     const updatedOrder: JobOrderRecord = { ...draft, status: deriveStatus(draft) };
     updateJobOrderAPI(order.id, updatedOrder).catch(() => {});
     saveOrdersToStorage(orders.map((ord) => (ord.id === order.id ? updatedOrder : ord)));
-    if (selectedOrder?.id === order.id) setSelectedOrder(updatedOrder);
   };
 
   const mergeCandidate = (candidateId: string, fresh: CandidateRecord) => {
@@ -1090,9 +1091,7 @@ export default function JobOrders({
     deleteJobOrderAPI(id).catch(() => {});
     const updated = orders.filter((o) => o.id !== id);
     saveOrdersToStorage(updated);
-    if (selectedOrder?.id === id) {
-      setSelectedOrder(null);
-    }
+    if (orderId === id) setOrderId("");
     setActiveMenuId(null);
   };
 
@@ -1778,7 +1777,7 @@ export default function JobOrders({
           );
         })()}
         <div>
-          <button className="jod-back" onClick={() => setSelectedOrder(null)} title="Back to the job orders list">
+          <button className="jod-back" onClick={() => setOrderId("")} title="Back to the job orders list">
             <ArrowLeft size={17} />
             <span>All job orders</span>
           </button>
@@ -2296,7 +2295,7 @@ export default function JobOrders({
                         : "info";
 
                   return (
-                    <tr className="is-clickable" key={item.id} onClick={() => setSelectedOrder(item)}>
+                    <tr className="is-clickable" key={item.id} onClick={() => setOrderId(item.id)}>
                       <td>
                         <span className="jo-table-job">
                           <strong title={item.title}>{item.title}</strong>
@@ -2427,13 +2426,13 @@ export default function JobOrders({
               <article
                 className={`job-order-card tone-${isLate ? "red" : STATUS_TONE[cardStatus]} ${isLate ? "is-late" : ""}`}
                 key={item.id}
-                onClick={() => setSelectedOrder(item)}
+                onClick={() => setOrderId(item.id)}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setSelectedOrder(item);
+                    setOrderId(item.id);
                   }
                 }}
               >

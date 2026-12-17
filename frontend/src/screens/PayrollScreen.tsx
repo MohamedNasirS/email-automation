@@ -29,6 +29,7 @@ import {
   type PayrollRow,
 } from "@/lib/api";
 import { isManagerRole } from "@/lib/roles";
+import { useRouteState, useRouteTab } from "@/lib/route";
 import BranchSwitch, { branchOptions, useBranches } from "@/components/ui/BranchSwitch";
 import DatePicker from "@/components/ui/DatePicker";
 import { IncentiveDialog, NetPayableLogs, NetPayableOverrideForm, PayslipDialog, ReimbursementsPanel } from "@/screens/PayrollExtras";
@@ -57,16 +58,16 @@ function monthLabel(period: string): string {
 }
 
 export default function PayrollScreen({ user, onToast }: Props) {
-  const [period, setPeriod] = useState(currentMonth);
+  const [period, setPeriod] = useRouteState("payroll.period", currentMonth);
   const [loadedPayroll, setLoadedPayroll] = useState<{ period: string; data: PayrollMonth } | null>(null);
   const [loadError, setLoadError] = useState<{ period: string; message: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
-  const [viewMode, setViewMode] = useState<"team" | "mine">("team");
-  const [branch, setBranch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "review" | "paid">("all");
-  const [query, setQuery] = useState("");
-  const [expandedId, setExpandedId] = useState("");
+  const [viewMode, setViewMode] = useRouteTab<"team" | "mine">("scope", "team");
+  const [branch, setBranch] = useRouteState("payroll.branch", "");
+  const [statusFilter, setStatusFilter] = useRouteState<"all" | "review" | "paid">("payroll.statusFilter", "all");
+  const [query, setQuery] = useRouteState("payroll.query", "");
+  const [expandedId, setExpandedId] = useRouteState("payroll.expandedId", "");
   const [logKey, setLogKey] = useState(0);
   const [payslipFor, setPayslipFor] = useState<PayrollRow | null>(null);
   const [incentiveFor, setIncentiveFor] = useState<PayrollRow | null>(null);

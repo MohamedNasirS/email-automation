@@ -45,6 +45,7 @@ import {
 } from "@/components/mapping/stages";
 import { formatInt, initialsOf } from "@/lib/format";
 import { listMappedCandidates, type MappedCandidateRow } from "@/lib/api";
+import { useRouteParam, useRouteState } from "@/lib/route";
 import {
   formatExperience,
   getContact,
@@ -115,18 +116,23 @@ export default function MappingCandidatesScreen({ role, onToast, onOpenProfile, 
   const [loadError, setLoadError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<MapFilter>("all");
-  const [orderFilter, setOrderFilter] = useState("all");
-  const [stageFilter, setStageFilter] = useState("all");
-  const [industryFilter, setIndustryFilter] = useState("all");
-  const [experienceFilter, setExperienceFilter] = useState("all");
-  const [ownerFilter, setOwnerFilter] = useState("all");
-  const [view, setView] = useState<"table" | "grouped">("table");
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "updated", dir: "desc" });
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(12);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useRouteState("mapping.query", "");
+  const [filter, setFilter] = useRouteState<MapFilter>("mapping.filter", "all");
+  const [orderFilter, setOrderFilter] = useRouteState("mapping.orderFilter", "all");
+  const [stageFilter, setStageFilter] = useRouteState("mapping.stageFilter", "all");
+  const [industryFilter, setIndustryFilter] = useRouteState("mapping.industryFilter", "all");
+  const [experienceFilter, setExperienceFilter] = useRouteState("mapping.experienceFilter", "all");
+  const [ownerFilter, setOwnerFilter] = useRouteState("mapping.ownerFilter", "all");
+  const [view, setView] = useRouteState<"table" | "grouped">("mapping.view", "table");
+  const [sort, setSort] = useRouteState<{ key: SortKey; dir: SortDir }>("mapping.sort", { key: "updated", dir: "desc" });
+  const [currentPage, setCurrentPage] = useRouteState("mapping.currentPage", 1);
+  const [pageSize, setPageSize] = useRouteState("mapping.pageSize", 12);
+  const [mappedId, setMappedId] = useRouteParam("mapped");
+  // This screen stays mounted behind an open profile, and the dialog must not:
+  // it locks the page's scrolling and keeps the keyboard to itself.
+  const [profileId] = useRouteParam("candidate");
+  const openId = profileId ? "" : mappedId;
+  const openRowDialog = (id: string) => setMappedId(id, { keepScroll: true });
 
   useEffect(() => {
     let active = true;
@@ -529,11 +535,11 @@ export default function MappingCandidatesScreen({ role, onToast, onOpenProfile, 
                     <tr
                       key={row.id}
                       className="is-clickable"
-                      onClick={() => setOpenId(row.id)}
+                      onClick={() => openRowDialog(row.id)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
-                          setOpenId(row.id);
+                          openRowDialog(row.id);
                         }
                       }}
                       tabIndex={0}
@@ -602,10 +608,10 @@ export default function MappingCandidatesScreen({ role, onToast, onOpenProfile, 
         <MappingPipelineDialog
           row={openRow}
           canSkip={canSkip}
-          onClose={() => setOpenId(null)}
+          onClose={() => setMappedId("", { keepScroll: true })}
           onChanged={replaceRow}
           onToast={onToast}
-          onOpenProfile={onOpenProfile ? (candidateId) => { setOpenId(null); onOpenProfile(candidateId); } : undefined}
+          onOpenProfile={onOpenProfile}
         />
       )}
     </div>

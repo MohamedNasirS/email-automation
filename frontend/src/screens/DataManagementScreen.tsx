@@ -63,6 +63,7 @@ import {
   type JobDesignation,
   type JobQuestion,
 } from "@/lib/api";
+import { useResetOn, useRouteTab } from "@/lib/route";
 import { BRANCHES, BRANCHES_CHANGED, sameBranch } from "@/components/ui/BranchSwitch";
 import DatePicker from "@/components/ui/DatePicker";
 import Select from "@/components/ui/Select";
@@ -85,7 +86,7 @@ interface Props {
 }
 
 export default function DataManagementScreen({ onActivity }: Props) {
-  const [section, setSection] = useState<Section>("jobs");
+  const [section, setSection] = useRouteTab<Section>("section", "jobs");
 
   const [jobs, setJobs] = useState<JobDesignation[]>([]);
   const [countries, setCountries] = useState<CountryRow[]>([]);
@@ -100,6 +101,12 @@ export default function DataManagementScreen({ onActivity }: Props) {
   const [editingJob, setEditingJob] = useState<JobDesignation | "new" | null>(null);
   const [editingCountry, setEditingCountry] = useState<CountryRow | "new" | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<JobQuestion | "new" | null>(null);
+  // Back changes the tab underneath an open editor; the editor goes with it.
+  useResetOn(section, () => {
+    setEditingJob(null);
+    setEditingCountry(null);
+    setEditingQuestion(null);
+  });
 
   const say = useCallback(
     (message: string, type: "info" | "success" | "error" = "info") => onActivity?.(message, type),
