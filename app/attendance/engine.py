@@ -390,12 +390,16 @@ def calculate_month(days: Iterable[dict], policy: AttendancePolicy | None = None
             occurrence_minutes = [eligible]
         emergency = bool(row.pop("emergency_override", False))
         paid = 0
+        # A permission is spent only on what the day was actually short: someone
+        # with two hours approved who stayed late and ended 98 minutes short
+        # uses 98. Charging the full request drained the permission balance and
+        # handed the difference back as negative grace.
         for occurrence in occurrence_minutes:
             if not occurrence:
                 continue
             limit = policy.monthly_paid_occasions
             if limit is None or occasions < limit or emergency:
-                applied = min(occurrence, permission_left)
+                applied = min(occurrence, eligible - paid, permission_left)
                 paid += applied
             else:
                 applied = 0
