@@ -123,8 +123,25 @@ export type InboxEvent =
   | InboxNumberEvent
   | InboxHistoryEvent;
 
+/** From the website: told to the owner, or to admins when there is no owner. */
+export interface WebsiteWorkEvent {
+  type: "candidate_reapplied" | "general_query_assigned" | "employer_request_assigned";
+  channel: "staff" | "admin";
+  title: string;
+  message: string;
+}
+
+/** A query or enquiry was added, moved or changed. Carries its id only: the list is read again. */
+export interface WorkChangedEvent {
+  type: "general_queries_changed" | "b2b_enquiries_changed";
+  channel: "work";
+  id: string;
+}
+
 export type RealtimeEvent =
   | CandidateAssignedEvent
+  | WebsiteWorkEvent
+  | WorkChangedEvent
   | CandidateIngestedEvent
   | SlaAlertEvent
   | ConnectedEvent

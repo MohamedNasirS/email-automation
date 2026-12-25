@@ -45,9 +45,10 @@ const KIND_LABELS: Record<AttachmentKind, string> = {
   offer_letter: "Offer letter",
   other: "Other document",
   previous_cv: "Previous CV",
+  website_resume: "Resume from website",
 };
 
-/** What a recruiter can pick. `previous_cv` is assigned by the server alone. */
+/** What a recruiter can pick. `previous_cv` and `website_resume` are assigned by the server alone. */
 const PICKABLE: AttachmentKind[] = [
   "certificate",
   "experience_letter",

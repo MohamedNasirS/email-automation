@@ -10,6 +10,7 @@ import TopBar from "@/components/TopBar";
 import OverviewScreen from "@/screens/OverviewScreen";
 import SourcingHub from "@/screens/SourcingHub";
 import B2BEnquiries from "@/screens/B2BEnquiries";
+import GeneralQueries from "@/screens/GeneralQueries";
 import DataManagementScreen from "@/screens/DataManagementScreen";
 import UserManagementScreen from "@/screens/UserManagementScreen";
 import CandidatesView from "@/screens/CandidatesView";
@@ -649,6 +650,20 @@ export default function Home() {
           showToast(event.message, "success");
           setRealtimeNonce((n) => n + 1);
           if (canReadCandidates) void refreshCandidates();
+          break;
+        }
+        // From the website: somebody applied again, or a query or an employer
+        // request was given to this person (or, for an admin, to nobody).
+        case "candidate_reapplied": {
+          showToast(event.message, "info");
+          setRealtimeNonce((n) => n + 1);
+          if (canReadCandidates) void refreshCandidates();
+          break;
+        }
+        case "general_query_assigned":
+        case "employer_request_assigned": {
+          showToast(event.message, "info");
+          setRealtimeNonce((n) => n + 1);
           break;
         }
         case "sla_alert": {
@@ -1549,7 +1564,11 @@ export default function Home() {
 
                 {currentTab === "sourcing" && <SourcingHub onActivity={announceActivity} />}
 
-                {currentTab === "b2b-enquiries" && <B2BEnquiries onActivity={announceActivity} />}
+                {currentTab === "b2b-enquiries" && <B2BEnquiries onActivity={announceActivity} canReassign={user.role !== "staff"} />}
+
+                {currentTab === "general-queries" && (
+                  <GeneralQueries canDelete={user.role === "admin"} onActivity={announceActivity} />
+                )}
 
                 {currentTab === "data-management" && <DataManagementScreen onActivity={announceActivity} />}
 

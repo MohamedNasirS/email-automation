@@ -22,6 +22,7 @@ import {
   CalendarCheck2,
   Banknote,
   LayoutDashboard,
+  MessageCircleQuestionMark,
   MessagesSquare,
   Route,
   FilePlus2,
@@ -49,6 +50,7 @@ export const NAV_IDS = [
   "mapping-candidates",
   "sourcing",
   "b2b-enquiries",
+  "general-queries",
   "data-management",
   "users",
   "call-tracking",
@@ -138,6 +140,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Messages",
     items: [
       { id: "inbox", label: "Inbox", icon: MessagesSquare, roles: ["admin", "manager", "finance_manager", "staff"] },
+      // Questions sent through the website. Staff see the ones assigned to them.
+      { id: "general-queries", label: "General Queries", icon: MessageCircleQuestionMark, roles: ["admin", "manager", "finance_manager", "staff"] },
     ],
   },
   {
@@ -171,8 +175,9 @@ export const NAV_GROUPS: NavGroup[] = [
       // Sits under the hub rather than beside it: the parties are the address
       // book and these are the requirements they raise, so a recruiter reads
       // one and then the other. What arrives here is collected by the WhatsApp
-      // bot from agents, the same bot that registers candidates.
-      { id: "b2b-enquiries", label: "B2B Enquiries", icon: Handshake, roles: ["admin", "manager", "finance_manager"] },
+      // bot from agents, the same bot that registers candidates, and from
+      // employers on the website. Staff see the website ones assigned to them.
+      { id: "b2b-enquiries", label: "B2B Enquiries", icon: Handshake, roles: ["admin", "manager", "finance_manager", "staff"] },
       // The jobs and countries the agency recruits for, as data. What is
       // configured here decides two things a long way from this screen: which
       // options the WhatsApp bot offers candidates, and whether a candidate is
@@ -227,7 +232,10 @@ export function navGroupsFor(role: string | undefined, pages?: string[]): NavGro
     items: group.items.filter((item) =>
       allowed
         ? allowed.has(item.id) ||
-          (impliedByCandidates.has(item.id) && allowed.has("candidates"))
+          (impliedByCandidates.has(item.id) && allowed.has("candidates")) ||
+          // Not a grant: without the page the API answers a staff member with
+          // the website requests assigned to them, and nothing else.
+          (item.id === "b2b-enquiries" && role === "staff")
         : !item.roles || item.roles.includes(role ?? ""),
     ),
   })).filter((group) => group.items.length > 0);
@@ -286,7 +294,12 @@ export const NAV_META: Record<NavId, { eyebrow: string; title: string; subtitle:
     eyebrow: "Recruitment",
     title: "B2B Enquiries",
     subtitle:
-      "Manpower requirements raised by agents over WhatsApp — review one, then raise the job order.",
+      "Manpower requirements from agents on WhatsApp and employers on the website — review one, then raise the job order.",
+  },
+  "general-queries": {
+    eyebrow: "Messages",
+    title: "General Queries",
+    subtitle: "Questions sent through the website, each assigned to one staff member.",
   },
   "data-management": {
     eyebrow: "Recruitment",

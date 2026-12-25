@@ -176,7 +176,8 @@ export type AttachmentKind =
   | "medical"
   | "offer_letter"
   | "other"
-  | "previous_cv";
+  | "previous_cv"
+  | "website_resume";
 
 /** A file a recruiter added to a candidate, or a CV that was replaced. */
 export interface CandidateAttachment {
@@ -336,6 +337,29 @@ export interface AgentSubmission {
   received_at?: string | null;
 }
 
+/** One job application sent through the website — mirrors `WebsiteApplication` in app/core/models.py. */
+export interface WebsiteApplication {
+  application_id: string;
+  form: string;
+  submitted_at?: string | null;
+  received_at?: string | null;
+  job_id?: string | null;
+  job_title?: string | null;
+  job_country?: string | null;
+  /** An address found on the resume that is not the one they typed. */
+  resume_email?: string | null;
+  resume_filename?: string | null;
+  /** "read", "kept", "none", "missing", or why the file could not be used. */
+  resume_outcome?: string | null;
+}
+
+/** A number that reaches the candidate, and where it came from. */
+export interface CandidateContact {
+  value: string;
+  key: string;
+  sources: string[];
+}
+
 export interface CandidateRecord {
   id: string;
   /**
@@ -350,7 +374,10 @@ export interface CandidateRecord {
    * WhatsApp integration, which are all email — read it as `"email"` when
    * missing rather than treating it as unknown.
    */
-  source?: "email" | "whatsapp" | "manual" | "upload" | "agent";
+  source?: "email" | "whatsapp" | "manual" | "upload" | "agent" | "website";
+  /** Every application this person sent through the website, oldest first. */
+  website_applications?: WebsiteApplication[];
+  contacts?: CandidateContact[];
   /** For `source: "agent"`: the Sourcing Hub agent who sent the résumé on WhatsApp. */
   submitted_by_agent?: AgentSubmission | null;
   /** Business WhatsApp line that received this candidate. */
@@ -1079,7 +1106,7 @@ export interface SourcingClientRecord {
  */
 export interface B2BEnquiryRecord {
   id: string;
-  source: "whatsapp" | "manual" | string;
+  source: "whatsapp" | "manual" | "website" | string;
   status: "new" | "reviewing" | "converted" | "closed" | string;
 
   /** Who raised it. */
@@ -1114,12 +1141,40 @@ export interface B2BEnquiryRecord {
   sourcing_client_name?: string;
   wa_user_id?: string;
 
+  /** Who has to deal with it. Requests from the website only; the others have no owner. */
+  assigned_staff_id?: string | null;
+  assigned_staff_name?: string | null;
+  assigned_at?: string | null;
+
   /** What the agency did about it. */
   converted_job_order_id?: string | null;
   handled_by?: string;
   handled_at?: string | null;
   received_at?: string;
   updated_at?: string;
+}
+
+export type GeneralQueryStatus = "new" | "in_progress" | "closed";
+
+/** A question sent through the website, as `GET /general-queries` returns it. */
+export interface GeneralQueryRecord {
+  id: string;
+  status: GeneralQueryStatus;
+  type: "general" | "employer_partnerships" | "job_seeker" | "visa" | string;
+  /** Text fields are "" when the visitor was not asked or did not say. */
+  name: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  city: string;
+  state: string;
+  country: string;
+  message: string;
+  looking_for: string;
+  assigned_staff_id: string | null;
+  assigned_staff_name: string | null;
+  remarks: { id: string; text: string; author_name: string; created_at: string }[];
+  received_at: string;
 }
 
 /**

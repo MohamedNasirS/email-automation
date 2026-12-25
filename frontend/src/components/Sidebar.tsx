@@ -44,7 +44,7 @@ const SECTIONS: { label: string; ids: NavId[] }[] = [
   { label: "Workspace", ids: ["overview", "assigned-candidates", "tasks", "candidates", "candidate-entry", "job-orders", "mapping-candidates", "sourcing", "b2b-enquiries"] },
   // WhatsApp chats: the other list of people waiting on an answer, and its
   // badge means the same thing as Callbacks': somebody is.
-  { label: "Messages", ids: ["inbox"] },
+  { label: "Messages", ids: ["inbox", "general-queries"] },
   { label: "Team & operations", ids: ["staff", "attendance", "payroll", "call-tracking"] },
   { label: "Quick access", ids: ["data-management", "users", "settings"] },
 ];

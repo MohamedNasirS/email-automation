@@ -11,6 +11,7 @@ import {
   CheckCircle,
   Clock,
   Copy,
+  Globe,
   Hash,
   Inbox,
   MapPin,
@@ -20,6 +21,7 @@ import {
   Search,
   Trash2,
   User,
+  UserCheck,
   Users,
   X,
   XCircle,
@@ -39,9 +41,12 @@ import {
   updateB2BEnquiryAPI,
   convertB2BEnquiryAPI,
   deleteB2BEnquiryAPI,
+  listB2BAssigneesAPI,
+  assignB2BEnquiryAPI,
   type B2BEnquiryRecord,
 } from "@/lib/api";
 import { CACHE_KEYS, readCache, writeCache } from "@/lib/localCache";
+import { subscribeRealtime } from "@/lib/realtime";
 import { useResetOn, useRouteParam, useRouteState } from "@/lib/route";
 
 /**
@@ -62,6 +67,11 @@ import { useResetOn, useRouteParam, useRouteState } from "@/lib/route";
  * not an account the agency has agreed to work with, and quietly making it one
  * would fill that hub with strangers. The two are joined the other way round:
  * an enquiry from a number already on file arrives carrying that party's name.
+ *
+ * Employers also write in through the website. Those requests are the only ones
+ * with an owner: each is given to a staff member as it arrives. A staff member
+ * without this page's permission sees the ones given to them and nothing else
+ * (`scope: "mine"`), and can work them but not convert, delete or log any.
  */
 
 export type EnquiryStatus = "new" | "reviewing" | "converted" | "closed";
@@ -103,6 +113,13 @@ const PARTY_ICON: Record<string, React.ReactNode> = {
   agent: <User size={11} />,
   association: <Users size={11} />,
   client: <Briefcase size={11} />,
+};
+
+/** Where an enquiry came in from. Older records say nothing, and are the bot's. */
+const SOURCE_META: Record<string, { label: string; className: string; icon: LucideIcon }> = {
+  whatsapp: { label: "WhatsApp", className: "is-bot", icon: MessageSquare },
+  manual: { label: "Logged", className: "is-manual", icon: MessageSquare },
+  website: { label: "Website", className: "is-website", icon: Globe },
 };
 
 const SORT_LABELS: Record<SortKey, string> = {
@@ -197,9 +214,11 @@ function convertDefaults(enquiry: B2BEnquiryRecord): ConvertForm {
 interface B2BEnquiriesProps {
   /** Reports what happened, by name, to the dashboard's activity log. */
   onActivity?: (message: string, type?: LogEntry["type"]) => void;
+  /** Admins and managers, who may give a website request to somebody else. */
+  canReassign?: boolean;
 }
 
-export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
+export default function B2BEnquiries({ onActivity, canReassign = false }: B2BEnquiriesProps) {
   const activity = useCallback(
     (message: string, type: LogEntry["type"] = "info") => onActivity?.(message, type),
     [onActivity],
@@ -208,6 +227,10 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
   const [records, setRecords] = useState<B2BEnquiryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  /** True until the API says otherwise, so nothing flashes up that then goes. */
+  const [ownOnly, setOwnOnly] = useState(true);
+  const [assignees, setAssignees] = useState<{ id: string; name: string }[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [statusFilter, setStatusFilter] = useRouteState<StatusFilter>("b2b.statusFilter", "all");
   const [searchQuery, setSearchQuery] = useRouteState("b2b.searchQuery", "");
@@ -269,6 +292,7 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
           status: normaliseStatus(item.status),
         }));
         setRecords(items);
+        setOwnOnly(res.scope === "mine");
         writeCache(CACHE_KEYS.b2bEnquiries, items);
         setLoadError("");
       })
@@ -292,7 +316,28 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
+
+  // A website request arrived or changed hands.
+  useEffect(
+    () => subscribeRealtime((event) => {
+      if (event.type === "b2b_enquiries_changed") setReloadKey((key) => key + 1);
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    if (!canReassign) return;
+    let active = true;
+    listB2BAssigneesAPI()
+      .then((res) => active && setAssignees(res.items))
+      .catch(() => {
+        // Only the Reassign list depends on it, and that says when it is empty.
+      });
+    return () => {
+      active = false;
+    };
+  }, [canReassign]);
 
   const confirmDialogRef = useModalFocus<HTMLDivElement>(Boolean(confirmDeleteId), () => {
     if (!busy) setConfirmDeleteId(null);
@@ -353,6 +398,7 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
         rec.country,
         rec.requirement,
         rec.sourcing_client_name,
+        rec.assigned_staff_name,
         (rec.skills || []).join(" "),
       ]
         .filter(Boolean)
@@ -405,6 +451,21 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
       );
     } catch (err) {
       setFormError((err as Error)?.message || "Could not update this enquiry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReassign = async (enquiry: B2BEnquiryRecord, staffId: string) => {
+    if (staffId === enquiry.assigned_staff_id) return;
+    setBusy(true);
+    setFormError("");
+    try {
+      const res = await assignB2BEnquiryAPI(enquiry.id, staffId);
+      applyUpdate(res.enquiry);
+      activity(`B2B enquiry ${enquiry.id} given to ${res.enquiry.assigned_staff_name}.`);
+    } catch (err) {
+      setFormError((err as Error)?.message || "Could not reassign this enquiry.");
     } finally {
       setBusy(false);
     }
@@ -511,6 +572,8 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
     const meta = STATUS_META[status];
     const StatusIcon = meta.icon;
     const party = (enquiry.party_type || "client").toLowerCase();
+    const source = SOURCE_META[enquiry.source] ?? SOURCE_META.whatsapp;
+    const SourceIcon = source.icon;
 
     return (
       <article className={`be-card tone-${meta.tone}`} key={enquiry.id}>
@@ -534,9 +597,9 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
                 {/* Where it came in from. A recruiter reads an enquiry the bot
                     took differently from one a colleague typed up after a call
                     — the first is verbatim, the second is already a summary. */}
-                <span className={`be-source is-${enquiry.source === "manual" ? "manual" : "bot"}`}>
-                  <MessageSquare size={11} />
-                  {enquiry.source === "manual" ? "Logged" : "WhatsApp"}
+                <span className={`be-source ${source.className}`}>
+                  <SourceIcon size={11} />
+                  {source.label}
                 </span>
                 {/* Only when the sender is already a party on file. Absent
                     otherwise, rather than a chip reading "unknown" on the
@@ -600,6 +663,17 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
                 {hasValue(enquiry.needed_by) ? enquiry.needed_by : <span className="be-quiet">Not stated</span>}
               </dd>
             </div>
+            {enquiry.source === "website" && !ownOnly && (
+              <div className="be-row">
+                <span className="be-row-icon">
+                  <UserCheck size={13} />
+                </span>
+                <dt className="be-row-label">Assigned to</dt>
+                <dd className="be-row-value">
+                  {enquiry.assigned_staff_name || <span className="be-quiet">Unassigned</span>}
+                </dd>
+              </div>
+            )}
           </dl>
         </button>
 
@@ -643,13 +717,16 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
         <>
           <p className="sh-empty-title">No B2B enquiries yet</p>
           <span className="sh-empty-note">
-            Requirements raised by agents on WhatsApp arrive here on their own. Anything
-            that comes in by phone or email can be logged by hand.
+            {ownOnly
+              ? "Employer requests from the website appear here when one is assigned to you."
+              : "Requirements raised by agents on WhatsApp and employers on the website arrive here on their own. Anything that comes in by phone or email can be logged by hand."}
           </span>
-          <button className="sh-empty-btn primary" onClick={() => setLogOpen(true)}>
-            <Plus size={15} />
-            Log an enquiry
-          </button>
+          {!ownOnly && (
+            <button className="sh-empty-btn primary" onClick={() => setLogOpen(true)}>
+              <Plus size={15} />
+              Log an enquiry
+            </button>
+          )}
         </>
       )}
     </div>
@@ -764,10 +841,12 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
             ariaLabel="Sort enquiries"
           />
 
-          <button className="sh-new-btn" onClick={() => setLogOpen(true)}>
-            <Plus size={16} />
-            <span>Log enquiry</span>
-          </button>
+          {!ownOnly && (
+            <button className="sh-new-btn" onClick={() => setLogOpen(true)}>
+              <Plus size={16} />
+              <span>Log enquiry</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -798,6 +877,7 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
 
       {open && (
         <EnquiryDialog
+          key={open.id}
           enquiry={open}
           mode={detailMode}
           form={convertForm}
@@ -811,6 +891,21 @@ export default function B2BEnquiries({ onActivity }: B2BEnquiriesProps) {
           }}
           onFormChange={(patch) => setConvertForm((prev) => (prev ? { ...prev, ...patch } : prev))}
           onStatus={(status) => void handleStatus(open, status)}
+          ownOnly={ownOnly}
+          assignees={canReassign && open.source === "website" ? assignees : null}
+          onReassign={(staffId) => void handleReassign(open, staffId)}
+          onSaveNotes={async (notes) => {
+            setBusy(true);
+            setFormError("");
+            try {
+              const res = await updateB2BEnquiryAPI(open.id, { notes });
+              applyUpdate(res.enquiry);
+            } catch (err) {
+              setFormError((err as Error)?.message || "Could not save the notes.");
+            } finally {
+              setBusy(false);
+            }
+          }}
           onConvert={handleConvert}
           onDelete={() => setConfirmDeleteId(open.id)}
         />
@@ -908,6 +1003,12 @@ interface EnquiryDialogProps {
   onSetMode: (mode: "read" | "convert") => void;
   onFormChange: (patch: Partial<ConvertForm>) => void;
   onStatus: (status: EnquiryStatus) => void;
+  /** This account sees only requests given to it: it may not convert or delete. */
+  ownOnly: boolean;
+  /** Who a website request can be given to; null when this one cannot be moved here. */
+  assignees: { id: string; name: string }[] | null;
+  onReassign: (staffId: string) => void;
+  onSaveNotes: (notes: string) => Promise<void>;
   onConvert: (event: React.FormEvent) => void;
   onDelete: () => void;
 }
@@ -922,9 +1023,14 @@ function EnquiryDialog({
   onSetMode,
   onFormChange,
   onStatus,
+  ownOnly,
+  assignees,
+  onReassign,
+  onSaveNotes,
   onConvert,
   onDelete,
 }: EnquiryDialogProps) {
+  const [notes, setNotes] = useState(enquiry.notes || "");
   const dialogRef = useModalFocus<HTMLDivElement>(true, () => {
     if (busy) return;
     if (mode === "convert") onSetMode("read");
@@ -964,6 +1070,7 @@ function EnquiryDialog({
     { label: "Needed by", value: enquiry.needed_by },
     { label: "Skills", value: (enquiry.skills || []).join(", ") },
     { label: "Received", value: displayDate(enquiry.received_at) },
+    { label: "Assigned to", value: assignees ? null : enquiry.assigned_staff_name },
     { label: "Handled by", value: enquiry.handled_by },
   ].filter((fact) => {
     if (fact.value === null || fact.value === undefined) return false;
@@ -1022,7 +1129,43 @@ function EnquiryDialog({
                 ))}
               </dl>
 
-              {hasValue(enquiry.notes) && (
+              {assignees && (
+                <div className="sh-field">
+                  <label className="modal-label" htmlFor="be-owner">
+                    Assigned to
+                  </label>
+                  <Select
+                    id="be-owner"
+                    value={enquiry.assigned_staff_id ?? ""}
+                    placeholder={enquiry.assigned_staff_name || (assignees.length ? "Unassigned" : "No active staff")}
+                    options={assignees.map((person) => ({ value: person.id, label: person.name }))}
+                    onChange={onReassign}
+                    disabled={busy || assignees.length === 0}
+                  />
+                </div>
+              )}
+
+              {/* A website request has somebody working it, who needs somewhere
+                  to write down how it went. */}
+              {enquiry.source === "website" ? (
+                <div className="sh-field">
+                  <label className="modal-label" htmlFor="be-notes">
+                    Notes
+                  </label>
+                  <textarea
+                    id="be-notes"
+                    className="modal-textarea"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="What was agreed, or what happens next"
+                  />
+                  {notes.trim() !== (enquiry.notes || "") && (
+                    <button type="button" className="db-btn" disabled={busy} onClick={() => void onSaveNotes(notes.trim())}>
+                      Save notes
+                    </button>
+                  )}
+                </div>
+              ) : hasValue(enquiry.notes) && (
                 <section className="be-quote is-note">
                   <span className="be-quote-label">Notes</span>
                   <p className="be-quote-body">{enquiry.notes}</p>
@@ -1046,10 +1189,14 @@ function EnquiryDialog({
             </div>
 
             <div className="modal-footer be-dialog-foot">
-              <button className="be-danger-link" onClick={onDelete} disabled={busy}>
-                <Trash2 size={14} />
-                Delete
-              </button>
+              {ownOnly ? (
+                <span />
+              ) : (
+                <button className="be-danger-link" onClick={onDelete} disabled={busy}>
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              )}
 
               <div className="be-foot-actions">
                 {/*
@@ -1077,19 +1224,21 @@ function EnquiryDialog({
                     </button>
                   ))}
 
-                <button
-                  className="db-btn is-primary"
-                  disabled={busy || converted}
-                  onClick={() => onSetMode("convert")}
-                  title={
-                    converted
-                      ? `Already converted into ${enquiry.converted_job_order_id}`
-                      : "Raise a job order from this enquiry"
-                  }
-                >
-                  <ArrowRight size={15} />
-                  {converted ? "Already converted" : "Convert to job order"}
-                </button>
+                {!ownOnly && (
+                  <button
+                    className="db-btn is-primary"
+                    disabled={busy || converted}
+                    onClick={() => onSetMode("convert")}
+                    title={
+                      converted
+                        ? `Already converted into ${enquiry.converted_job_order_id}`
+                        : "Raise a job order from this enquiry"
+                    }
+                  >
+                    <ArrowRight size={15} />
+                    {converted ? "Already converted" : "Convert to job order"}
+                  </button>
+                )}
               </div>
             </div>
           </>

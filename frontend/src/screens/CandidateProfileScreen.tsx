@@ -50,6 +50,7 @@ import {
   type EvaluationStatus,
   type IdentityDocuments,
   type PassportRecord,
+  type WebsiteApplication,
   type WhatsAppChatResponse,
 } from "@/lib/api";
 import { saveFile } from "@/lib/download";
@@ -107,6 +108,85 @@ function ScanDownload({
           particular. */}
       {error && <span className="cprof-doc-download-error">{error}</span>}
     </span>
+  );
+}
+
+/** What became of the resume sent with a website application, in plain words. */
+function resumeOutcome(application: WebsiteApplication): string {
+  switch (application.resume_outcome) {
+    case "read":
+      return "Read into this profile";
+    case "kept":
+      return "Kept with their documents";
+    case "missing":
+      return "The website no longer had the file";
+    case "none":
+    case undefined:
+    case null:
+      return "None sent";
+    default:
+      return "Kept with their documents; it could not be read";
+  }
+}
+
+const CONTACT_SOURCES: Record<string, string> = {
+  website: "typed on the website",
+  whatsapp: "their WhatsApp number",
+  resume: "on their resume",
+};
+
+/** The same number is written with and without a country code. */
+const lastDigits = (value?: string | null) => (value ?? "").replace(/\D/g, "").slice(-10);
+
+/**
+ * Every job they applied for on the website, newest first.
+ *
+ * People apply again, sometimes from another number or with another address on
+ * the resume, and it all lands on this one profile. This is where a recruiter
+ * sees that, so the extra numbers and addresses are shown here too.
+ */
+function WebsiteApplications({ candidate, primaryPhone }: { candidate: CandidateRecord; primaryPhone: string }) {
+  const applications = [...(candidate.website_applications ?? [])].reverse();
+  if (applications.length === 0) return null;
+
+  const otherNumbers = (candidate.contacts ?? []).filter(
+    (contact) => lastDigits(contact.value) !== lastDigits(primaryPhone),
+  );
+
+  return (
+    <section className="cprof-card">
+      <h3 className="cprof-card-title">Website applications</h3>
+      <div className="cprof-qa">
+        {applications.map((application) => {
+          const sent = application.submitted_at || application.received_at;
+          const job = [application.job_title, application.job_country].filter(Boolean).join(", ");
+          return (
+            <div key={application.application_id} className="cprof-qa-row">
+              <p className="cprof-qa-answer cprof-web-job">{job || "No particular job"}</p>
+              <div className="cprof-facts">
+                <Fact label="Sent" value={sent ? formatDateFull(new Date(sent)) : null} />
+                <Fact label="Resume" value={resumeOutcome(application)} />
+                <Fact label="Email on the resume" value={application.resume_email} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {otherNumbers.length > 0 && (
+        <>
+          <p className="cprof-subhead">Other numbers</p>
+          <div className="cprof-facts">
+            {otherNumbers.map((contact) => (
+              <Fact
+                key={contact.key}
+                label={contact.sources.map((source) => CONTACT_SOURCES[source] ?? source).join(", ")}
+                value={contact.value}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -749,6 +829,7 @@ export default function CandidateProfileScreen({
   );
   const sourceLabel = agentSourceLabel(candidate) ?? (candidate.source === "upload"
     ? "Admin upload"
+    : candidate.source === "website" ? "Website"
     : candidate.source === "manual" ? "Legacy manual entry" : fromWhatsApp ? "WhatsApp" : "Email");
 
   /** Where they are, and where they want to go — shown as two separate facts. */
@@ -954,6 +1035,8 @@ export default function CandidateProfileScreen({
             <Fact label="Address" value={view.location} />
           </div>
         </section>
+
+        <WebsiteApplications candidate={candidate} primaryPhone={view.phone} />
 
         {documents && <div id={sectionId("documents")}>{documents}</div>}
 

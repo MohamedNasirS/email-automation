@@ -1209,7 +1209,10 @@
   color: var(--text-muted);
 }
 
-.notif-icon.is-candidate_assigned {
+.notif-icon.is-candidate_assigned,
+.notif-icon.is-candidate_reapplied,
+.notif-icon.is-general_query_assigned,
+.notif-icon.is-employer_request_assigned {
   background: var(--primary-glow);
   color: var(--primary);
 }
@@ -9674,6 +9677,10 @@ body {
   white-space: pre-wrap;
 }
 
+.cprof-web-job {
+  margin: 0 0 0.6rem;
+}
+
 .cprof-docs {
   display: flex;
   flex-direction: column;
@@ -18047,6 +18054,12 @@ body {
   color: var(--success-ink);
 }
 
+/* An employer wrote it themselves, on our own site. */
+.be-source.is-website {
+  border-color: rgba(var(--primary-rgb), 0.35);
+  color: var(--primary);
+}
+
 .be-known {
   background: var(--success-fill);
   color: var(--success-ink);
@@ -18372,6 +18385,29 @@ body {
   font-size: 0.73rem;
   line-height: 1.4;
   color: var(--text-light);
+}
+
+/* --- General Queries (screens/GeneralQueries.tsx) -------------------------- */
+/* Two lines of the message in the list; the whole of it is in the dialog. */
+.gq-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  max-width: 46ch;
+  overflow-wrap: anywhere;
+}
+
+.gq-remarks,
+.gq-remark-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.gq-remark-form .db-btn {
+  align-self: flex-end;
 }
 
 /* --- the delete confirmation ---------------------------------------------- */

@@ -22,6 +22,7 @@ import type {
   StoredResume,
   SourceEmail,
   CandidateRecord,
+  WebsiteApplication,
   AttachmentKind,
   CandidateAttachment,
   CandidateListResponse,
@@ -39,6 +40,8 @@ import type {
   DestinationGroup,
   JobOrderRecord,
   B2BEnquiryRecord,
+  GeneralQueryRecord,
+  GeneralQueryStatus,
   EvaluationStatus,
   StaffMember,
   StaffWorkloadRow,
@@ -84,6 +87,7 @@ export type {
   StoredResume,
   SourceEmail,
   CandidateRecord,
+  WebsiteApplication,
   AttachmentKind,
   CandidateAttachment,
   CandidateListResponse,
@@ -101,6 +105,8 @@ export type {
   DestinationGroup,
   JobOrderRecord,
   B2BEnquiryRecord,
+  GeneralQueryRecord,
+  GeneralQueryStatus,
   EvaluationStatus,
   StaffMember,
   StaffWorkloadRow,
@@ -2084,6 +2090,24 @@ export interface EnquiryListResponse {
    *  list must not make the other tabs read zero. */
   counts: Record<string, number>;
   statuses: string[];
+  /** "mine": a staff member without the page, shown the website requests assigned to them. */
+  scope?: "mine" | "all";
+}
+
+/** Who a website request can be given to. Admins and managers only. */
+export function listB2BAssigneesAPI(): Promise<{ items: { id: string; name: string }[] }> {
+  return request("/b2b-enquiries/assignees");
+}
+
+export function assignB2BEnquiryAPI(
+  enquiryId: string,
+  staffId: string,
+): Promise<{ status: string; enquiry: B2BEnquiryRecord }> {
+  return request(`/b2b-enquiries/${enquiryId}/assign`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ staff_id: staffId }),
+  });
 }
 
 export function listB2BEnquiriesAPI(status?: string): Promise<EnquiryListResponse> {
@@ -2147,6 +2171,47 @@ export function convertB2BEnquiryAPI(
 
 export function deleteB2BEnquiryAPI(enquiryId: string): Promise<{ status: string }> {
   return request<{ status: string }>(`/b2b-enquiries/${enquiryId}`, { method: "DELETE" });
+}
+
+// ---- General Queries ------------------------------------------------------ //
+//
+// Questions sent through the website. They arrive by themselves, each with an
+// owner; a staff member is answered with their own and nobody else's.
+
+export interface GeneralQueryListResponse {
+  items: GeneralQueryRecord[];
+  counts: Record<GeneralQueryStatus, number>;
+  scope: "mine" | "all";
+}
+
+export function listGeneralQueriesAPI(limit: number): Promise<GeneralQueryListResponse> {
+  return request<GeneralQueryListResponse>(`/general-queries?limit=${limit}`, { cache: "no-store" });
+}
+
+/** Who a query can be given to. Admins and managers only. */
+export function listGeneralQueryAssigneesAPI(): Promise<{ items: { id: string; name: string }[] }> {
+  return request("/general-queries/assignees");
+}
+
+function changeGeneralQuery(path: string, method: string, body: object): Promise<GeneralQueryRecord> {
+  return request<GeneralQueryRecord>(`/general-queries/${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export const updateGeneralQueryAPI = (id: string, status: GeneralQueryStatus) =>
+  changeGeneralQuery(id, "PATCH", { status });
+
+export const addGeneralQueryRemarkAPI = (id: string, text: string) =>
+  changeGeneralQuery(`${id}/remarks`, "POST", { text });
+
+export const assignGeneralQueryAPI = (id: string, staffId: string) =>
+  changeGeneralQuery(`${id}/assign`, "POST", { staff_id: staffId });
+
+export function deleteGeneralQueryAPI(id: string): Promise<{ status: string }> {
+  return request<{ status: string }>(`/general-queries/${id}`, { method: "DELETE" });
 }
 
 

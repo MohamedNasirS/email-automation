@@ -246,7 +246,7 @@ export default function TopBar({
           onOpenCandidate={onOpenCandidate}
           onOpenTasks={onNavigate ? () => onNavigate("tasks") : undefined}
         />
-        <NotificationBell nonce={realtimeNonce} onOpenCandidate={onOpenCandidate} />
+        <NotificationBell nonce={realtimeNonce} onOpenCandidate={onOpenCandidate} onOpenPage={onNavigate} />
         <div className="topbar-profile" ref={profileRef}>
           <button ref={profileTriggerRef} type="button" className="topbar-profile-trigger" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen} aria-haspopup="menu" aria-label={`Open profile menu for ${user.name || user.email}`}>
             <span className="topbar-profile-avatar" aria-hidden="true">{profilePhoto ? <Image src={profilePhoto} alt="" width={30} height={30} unoptimized /> : initialsOf(user.name || user.email)}</span>

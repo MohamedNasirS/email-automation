@@ -15,17 +15,26 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Check, FileText, Inbox, PhoneCall, ShieldAlert, UserPlus } from "lucide-react";
+import { Bell, Check, FileText, Handshake, Inbox, MessageCircleQuestionMark, PhoneCall, ShieldAlert, UserCheck, UserPlus } from "lucide-react";
 
 import { timeAgo } from "@/lib/format";
 import { fetchNotifications, markNotificationsRead, type NotificationRecord } from "@/lib/api";
+import type { NavId } from "@/lib/nav";
 
 interface NotificationBellProps {
   /** Bumped by the page whenever a realtime event arrives. */
   nonce: number;
   /** Opens the candidate a notification points at, when it points at one. */
   onOpenCandidate?: (candidateId: string) => void;
+  /** Opens the screen a notification is about, when it is not about a candidate. */
+  onOpenPage?: (page: NavId) => void;
 }
+
+/** Notifications that lead to a screen rather than to a candidate. */
+const PAGE_FOR: Record<string, NavId> = {
+  general_query_assigned: "general-queries",
+  employer_request_assigned: "b2b-enquiries",
+};
 
 /** How often to re-read the feed when nothing has pushed. */
 const POLL_MS = 60000;
@@ -35,6 +44,9 @@ function iconFor(type: string) {
   if (type === "callback_due") return PhoneCall;
   if (type === "call_report") return FileText;
   if (type === "candidate_ingested") return Inbox;
+  if (type === "candidate_reapplied") return UserCheck;
+  if (type === "general_query_assigned") return MessageCircleQuestionMark;
+  if (type === "employer_request_assigned") return Handshake;
   return UserPlus;
 }
 
@@ -43,7 +55,7 @@ function notificationCopy(value: string): string {
   return value.replace(/\bSLA\b/gi, "review window");
 }
 
-export default function NotificationBell({ nonce, onOpenCandidate }: NotificationBellProps) {
+export default function NotificationBell({ nonce, onOpenCandidate, onOpenPage }: NotificationBellProps) {
   const [items, setItems] = useState<NotificationRecord[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
@@ -125,9 +137,12 @@ export default function NotificationBell({ nonce, onOpenCandidate }: Notificatio
       if (item.candidate_id && onOpenCandidate) {
         setOpen(false);
         onOpenCandidate(item.candidate_id);
+      } else if (PAGE_FOR[item.type] && onOpenPage) {
+        setOpen(false);
+        onOpenPage(PAGE_FOR[item.type]);
       }
     },
-    [load, onOpenCandidate],
+    [load, onOpenCandidate, onOpenPage],
   );
 
   const badge = useMemo(() => (unread > 9 ? "9+" : String(unread)), [unread]);

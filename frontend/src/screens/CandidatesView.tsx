@@ -202,6 +202,7 @@ export function getReference(candidate: CandidateRecord): string {
 function getSourceLine(candidate: CandidateRecord): string {
   const agent = agentSourceLabel(candidate);
   if (agent) return agent;
+  if (candidate.source === "website") return "Website";
   if (candidate.source !== "whatsapp") return candidate.source === "upload" ? "Admin upload" : "Email";
   return candidate.source_bot_number || (candidate.source_bot_id ? `Bot ID ${candidate.source_bot_id}` : "WhatsApp");
 }
