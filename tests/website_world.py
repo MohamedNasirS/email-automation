@@ -97,7 +97,7 @@ class World:
 
         from app.api import routes
 
-        for module in ("app.api.routes", "app.general_queries"):
+        for module in ("app.api.routes", "app.general_queries", "app.website.api"):
             self._monkeypatch.setattr(f"{module}.users", self.users)
         self._monkeypatch.setitem(routes.app.dependency_overrides, routes.current_user, lambda: self.as_user(user_id))
         return TestClient(routes.app)

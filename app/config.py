@@ -365,6 +365,12 @@ class Settings(BaseSettings):
     # endpoint to the internet.
     whatsapp_service_key: str = ""
 
+    # ---- The website (adiragroups.com) ----
+    # The key its server presents as `X-Website-Key` on POST
+    # /website/submissions. Its own key rather than the bot's, so either can be
+    # changed without the other. Empty refuses every request, as above.
+    website_service_key: str = ""
+
     # ---- WhatsApp group intake ----
     # Off, and honestly so. The bot this deployment runs is built on the
     # WhatsApp Cloud API, whose webhook delivers one-to-one conversations only:

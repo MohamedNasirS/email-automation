@@ -565,7 +565,9 @@ class CandidateRepository:
                 if existing:
                     return existing.id
                 raise
-        log.info("Inserted candidate %s (%s)", record.id, record.profile.full_name)
+        # The website's applicants are promised that logs do not carry their details.
+        label = "website" if record.source == "website" else record.profile.full_name
+        log.info("Inserted candidate %s (%s)", record.id, label)
         return record.id
 
     def _find_insert_duplicate(

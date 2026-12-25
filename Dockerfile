@@ -1,9 +1,11 @@
 # Use a slim Python 3.11 base image
 FROM python:3.11-slim
 
-# Install system dependencies including Tesseract OCR
+# Install system dependencies including Tesseract OCR, and LibreOffice Writer,
+# which is what reads old Word files (.doc) in `app/extraction/text_extractor.py`
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
+    libreoffice-writer \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 

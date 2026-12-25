@@ -6361,6 +6361,7 @@ from app.mobile_team import router as mobile_team_router
 from app.call_analytics import router as call_analytics_router
 from app.call_report import router as call_report_router
 from app.general_queries import router as general_queries_router
+from app.website.api import router as website_router
 from app.inbox.api import hooks as inbox_hooks, relay as inbox_relay, router as inbox_router
 
 app.include_router(attendance_router)
@@ -6382,7 +6383,9 @@ app.include_router(mobile_team_router)
 # The administrator's Call Tracking page, read from the same uploads.
 app.include_router(call_analytics_router)
 app.include_router(call_report_router)
-# Questions sent through the website, each assigned to one staff member.
+# Resumes, questions and employer requests, delivered by the website's server.
+app.include_router(website_router)
+# The questions among them, each assigned to one staff member.
 app.include_router(general_queries_router)
 # The shared WhatsApp inbox, and the webhook Meta delivers its messages to.
 app.include_router(inbox_hooks)
