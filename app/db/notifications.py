@@ -40,6 +40,8 @@ SLA_ALERT = "sla_alert"
 #: national. No candidate row exists for it, so this notification is the only
 #: record a recruiter has that the application arrived at all.
 CANDIDATE_REJECTED = "candidate_rejected"
+#: Somebody already on file applied again through the website.
+CANDIDATE_REAPPLIED = "candidate_reapplied"
 ATTENDANCE_REQUEST = "attendance_request"
 REIMBURSEMENT_REQUEST = "reimbursement_request"
 #: A candidate marked "callback" (rang, no answer) is due another call.

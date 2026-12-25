@@ -157,6 +157,49 @@ def notify_candidate_assigned(
     return notified
 
 
+def notify_candidate_reapplied(
+    staff_id: str,
+    candidate: dict,
+    *,
+    job_title: str | None = None,
+    country: str | None = None,
+    newly_assigned: bool = False,
+    repo: NotificationRepository | None = None,
+) -> int:
+    """Tell the owner that a candidate they already have applied again.
+
+    `newly_assigned` is for a candidate whose owner had left: the person hearing
+    this has just been given them, so it goes to their phone as well, as any
+    allocation does. Never raises.
+    """
+    from app.api import websocket as ws  # imported here: routes import both ways
+
+    name = candidate.get("full_name") or candidate.get("email") or "Unnamed candidate"
+    job = ", ".join(part for part in (job_title, country) if part)
+    message = f"{name} applied again for {job}" if job else f"{name} applied again on the website"
+    if newly_assigned:
+        message += ". They are now yours."
+    notified = 0
+    try:
+        (repo or NotificationRepository()).record(
+            staff_id, type=store.CANDIDATE_REAPPLIED, title="Applied again", message=message,
+            candidate_id=candidate.get("id"), candidate_name=name,
+        )
+        notified = 1
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not store the applied-again notification: %s", exc)
+    try:
+        ws.publish_event({
+            "type": store.CANDIDATE_REAPPLIED, "channel": "staff", "target_user_id": staff_id,
+            "title": "Applied again", "message": message, "candidate": candidate,
+        })
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not push the applied-again event: %s", exc)
+    if newly_assigned:
+        relay_assignment(candidate.get("id"), staff_id)
+    return notified
+
+
 def notify_candidate_rejected(
     *,
     reason: str,
