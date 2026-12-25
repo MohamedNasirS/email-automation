@@ -2901,6 +2901,23 @@ def create_staff(
     return {"staff": user.to_public()}
 
 
+def _hand_over_if_gone(user) -> None:
+    """Website queries and employer requests go to somebody who can work them.
+
+    Unlike candidates, which stay with a deactivated account, a question nobody
+    is reading has a person waiting at the other end of it.
+    """
+    if user.active and user.crm_access:
+        return
+    _hand_over_work(user.id)
+
+
+def _hand_over_work(staff_id: str) -> None:
+    from app.assignment.handover import hand_over_open_work
+
+    hand_over_open_work(staff_id, users=users)
+
+
 @app.patch("/staff/{staff_id}")
 def update_staff(
     staff_id: str, payload: UpdateStaffRequest, _admin: dict = Depends(require_page("staff"))
@@ -2925,6 +2942,7 @@ def update_staff(
     # whole of what deactivation means — so pulling their unread profiles out
     # from under them contradicted both the console's own wording and the rule
     # that rebalancing is an explicit act.
+    _hand_over_if_gone(user)
     return {"staff": user.to_public()}
 
 
@@ -2956,6 +2974,7 @@ def delete_staff(
         if rebalance
         else {"reallocated": 0, "orphaned": repo().count({"assigned_staff_id": staff_id})}
     )
+    _hand_over_work(staff_id)
     return {
         "status": "deleted",
         "id": staff_id,
@@ -6284,6 +6303,7 @@ def update_user(user_id: str, payload: UserPatch, admin: dict = Depends(require_
     if not updated:
         raise HTTPException(status_code=404, detail="User not found")
 
+    _hand_over_if_gone(updated)
     log.info("User %s updated by %s", updated.email, admin.get("email"))
     return {"status": "ok", "user": updated.to_public()}
 
@@ -6318,6 +6338,7 @@ def delete_user(user_id: str, admin: dict = Depends(require_page("users"))) -> d
         if target.role == STAFF_ROLE
         else {"reallocated": 0, "orphaned": 0}
     )
+    _hand_over_work(user_id)
     log.info("User %s permanently deleted by %s", target.email, admin.get("email"))
     return {
         "status": "deleted",
