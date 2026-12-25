@@ -1,0 +1,114 @@
+[
+  {
+    "case": "job application with a resume",
+    "id": "web-job-1",
+    "application": {
+      "type": "job", "status": "new", "createdAt": "2026-12-26T08:59:00.000Z", "crmState": "waiting", "hasResume": true,
+      "name": "Ravi Kumar", "firstName": "Ravi", "lastName": "Kumar", "email": "ravi@example.com",
+      "phone": "+91 90000 11111", "whatsapp": "+91 90000 33333",
+      "city": "Chennai", "state": "Tamil Nadu", "country": "India",
+      "jobAppliedFor": "Pipe Welder", "jobId": "ORD-173-8837",
+      "resumeUrl": "/uploads/resumes/1782464340000-k3x9ab.pdf", "resumeName": "ravi-cv.pdf"
+    },
+    "jobCountry": "Qatar",
+    "resumeFile": "1782464340000-k3x9ab.pdf",
+    "submission": {
+      "application_id": "web-job-1", "kind": "candidate", "form": "job", "submitted_at": "2026-12-26T08:59:00.000Z",
+      "name": "Ravi Kumar", "email": "ravi@example.com", "phone": "+91 90000 11111", "whatsapp": "+91 90000 33333",
+      "city": "Chennai", "state": "Tamil Nadu", "country": "India",
+      "job": { "id": "ORD-173-8837", "title": "Pipe Welder", "country": "Qatar" },
+      "details": { "experience_years": null, "current_employer": null, "linkedin": null, "education": [], "experience": [] },
+      "resume_name": "ravi-cv.pdf", "file_missing": false
+    }
+  },
+  {
+    "case": "jobseeker page with a resume",
+    "id": "web-seeker-1",
+    "application": {
+      "type": "jobseeker", "status": "new", "createdAt": "2026-12-26T08:59:00.000Z", "crmState": "waiting", "hasResume": true,
+      "name": "Electrician", "email": "meena@example.com", "phone": "9000044444", "jobAppliedFor": "Electrician",
+      "resumeUrl": "/uploads/resumes/1782464340001-zz81.docx", "resumeName": "resume.docx"
+    },
+    "jobCountry": null,
+    "resumeFile": "1782464340001-zz81.docx",
+    "submission": {
+      "application_id": "web-seeker-1", "kind": "candidate", "form": "jobseeker", "submitted_at": "2026-12-26T08:59:00.000Z",
+      "name": null, "email": "meena@example.com", "phone": "9000044444", "whatsapp": null,
+      "city": null, "state": null, "country": null,
+      "job": { "id": null, "title": "Electrician", "country": null },
+      "details": { "experience_years": null, "current_employer": null, "linkedin": null, "education": [], "experience": [] },
+      "resume_name": "resume.docx", "file_missing": false
+    }
+  },
+  {
+    "case": "jobseeker page without a resume",
+    "id": "web-seeker-2",
+    "application": {
+      "type": "jobseeker", "status": "new", "createdAt": "2026-12-26T08:59:00.000Z", "crmState": "waiting",
+      "name": "Forklift driver", "email": "arun@example.com", "phone": "9000055555", "jobAppliedFor": "Forklift driver"
+    },
+    "jobCountry": null,
+    "resumeFile": null,
+    "submission": {
+      "application_id": "web-seeker-2", "kind": "query", "form": "jobseeker", "submitted_at": "2026-12-26T08:59:00.000Z",
+      "name": null, "email": "arun@example.com", "phone": "9000055555", "whatsapp": null,
+      "city": null, "state": null, "country": null,
+      "query": { "type": "job_seeker", "message": null, "looking_for": "Forklift driver" }
+    }
+  },
+  {
+    "case": "consultation request in Tamil",
+    "id": "web-consult-1",
+    "application": {
+      "type": "jobseeker", "status": "new", "createdAt": "2026-12-26T08:59:00.000Z", "crmState": "waiting",
+      "name": "முருகன்", "email": "", "phone": "9000066666", "city": "மதுரை",
+      "message": "ஆலோசனை விண்ணப்பம் — வயது: 27, தற்போதைய வேலை: வெல்டர்"
+    },
+    "jobCountry": null,
+    "resumeFile": null,
+    "submission": {
+      "application_id": "web-consult-1", "kind": "query", "form": "consultation", "submitted_at": "2026-12-26T08:59:00.000Z",
+      "name": "முருகன்", "email": null, "phone": "9000066666", "whatsapp": null,
+      "city": "மதுரை", "state": null, "country": null,
+      "query": { "type": "job_seeker", "message": "ஆலோசனை விண்ணப்பம் — வயது: 27, தற்போதைய வேலை: வெல்டர்", "looking_for": null }
+    }
+  },
+  {
+    "case": "contact page question",
+    "id": "web-contact-1",
+    "application": {
+      "type": "contact", "status": "new", "createdAt": "2026-12-26T08:59:00.000Z", "crmState": "waiting",
+      "name": "Priya S", "email": "priya@example.com", "phone": "+91 90000 22222",
+      "inquiryType": "Visa Assistance", "message": "How long does a Dubai visa take?"
+    },
+    "jobCountry": null,
+    "resumeFile": null,
+    "submission": {
+      "application_id": "web-contact-1", "kind": "query", "form": "contact", "submitted_at": "2026-12-26T08:59:00.000Z",
+      "name": "Priya S", "email": "priya@example.com", "phone": "+91 90000 22222", "whatsapp": null,
+      "city": null, "state": null, "country": null,
+      "query": { "type": "visa", "message": "How long does a Dubai visa take?", "looking_for": null }
+    }
+  },
+  {
+    "case": "employer request",
+    "id": "web-employer-1",
+    "application": {
+      "type": "employer", "status": "new", "createdAt": "2026-12-26T08:59:00.000Z", "crmState": "waiting",
+      "name": "Khalid A", "email": "khalid@gulf.example", "phone": "", "company": "Gulf Steel",
+      "hiringCountry": "Qatar", "rolesNeeded": "20 welders, 5 fitters", "hiringTimeframe": "Within 1 month",
+      "message": "Refinery shutdown."
+    },
+    "jobCountry": null,
+    "resumeFile": null,
+    "submission": {
+      "application_id": "web-employer-1", "kind": "employer", "form": "employer", "submitted_at": "2026-12-26T08:59:00.000Z",
+      "name": "Khalid A", "email": "khalid@gulf.example", "phone": null, "whatsapp": null,
+      "city": null, "state": null, "country": null,
+      "employer": {
+        "company": "Gulf Steel", "hiring_country": "Qatar", "roles_needed": "20 welders, 5 fitters",
+        "hiring_timeframe": "Within 1 month", "message": "Refinery shutdown."
+      }
+    }
+  }
+]
