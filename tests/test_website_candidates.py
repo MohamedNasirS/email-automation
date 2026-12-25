@@ -165,6 +165,35 @@ def test_an_unknown_destination_is_left_blank(world):
 
 
 # ---- somebody already on file --------------------------------------------- #
+def test_identity_pages_are_looked_for_without_naming_the_applicant(world, monkeypatch):
+    """That step logs the file name, and people name files after themselves."""
+    looked_in = []
+    monkeypatch.setattr("app.website.candidates.route_embedded_identity_documents",
+                        lambda upload, **details: looked_in.append((upload, details["candidate_id"])))
+    submit(world, upload=pdf(filename="Ravi Kumar 9876543210.pdf"))
+    [candidate] = world.candidates()
+    assert looked_in == [(pdf(filename="resume.pdf"), candidate.id)]
+    assert candidate.resume.original_filename == "Ravi_Kumar_9876543210.pdf"
+
+
+def test_an_edit_made_while_the_resume_was_read_is_kept(world):
+    """OCR takes minutes, and a recruiter may be on the same candidate."""
+    known = world.known(name=None, phone=None, resume=False)  # found by email, before the resume is read
+
+    class RecruiterEditsMeanwhile(Ocr):
+        def parse_file(self, data, filename):
+            now_known = world.repository.get(known.id).profile
+            now_known.full_name, now_known.current_company = "Ravi Kumar S", "Gulf Steel"
+            world.repository.update_profile(known.id, now_known)
+            return super().parse_file(data, filename)
+
+    submit(world, RecruiterEditsMeanwhile(born="14/03/1990"))
+    [candidate] = world.candidates()
+    assert (candidate.profile.full_name, candidate.profile.current_company) == ("Ravi Kumar S", "Gulf Steel")
+    assert candidate.profile.phone == "+91 98765 43210"
+    assert candidate.resume
+
+
 def test_an_existing_candidate_keeps_owner_and_resume(world):
     world.known()
     ocr = Ocr()

@@ -851,6 +851,13 @@ def _extract_doc(data: bytes) -> ExtractedDocument:
     We attempt a headless LibreOffice conversion to .docx if available, then reuse
     the docx path. If no converter is present we raise a clear, actionable error.
     """
+    result = _extract_docx(doc_to_docx(data))
+    result.method = "doc"
+    return result
+
+
+def doc_to_docx(data: bytes) -> bytes:
+    """The same document as .docx, through LibreOffice."""
     import shutil
     import subprocess
     import tempfile
@@ -872,9 +879,7 @@ def _extract_doc(data: bytes) -> ExtractedDocument:
         converted = Path(tmp) / "resume.docx"
         if not converted.exists():
             raise TextExtractionError("LibreOffice did not produce a .docx from the .doc.")
-        result = _extract_docx(converted.read_bytes())
-        result.method = "doc"
-        return result
+        return converted.read_bytes()
 
 
 def _extract_odt(data: bytes) -> ExtractedDocument:

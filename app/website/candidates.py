@@ -44,7 +44,7 @@ from app.services.candidate_upload_intake import (
 from app.services.resume_store import ResumeRejected, store_attachment, store_resume
 from app.website.payload import Submission
 from app.website.people import find_person
-from app.website.resume import ResumeRead, read_resume
+from app.website.resume import ResumeRead, read_resume, unnamed
 
 log = get_logger(__name__)
 
@@ -125,7 +125,7 @@ def submit_candidate(
     _assign_new(record, repository, users)
     if read and read.outcome == "read" and record.resume:
         route_embedded_identity_documents(
-            upload, candidate_id=record.id, storage_key=record.resume.storage_key,
+            unnamed(upload), candidate_id=record.id, storage_key=record.resume.storage_key,
             provider="website", account_id="website", message_id=key,
             attachment_id=resume_hash or record.id, extracted=read.extracted,
         )
@@ -325,6 +325,8 @@ def _discard(repository, candidate_id, resume, attachment) -> None:
 
 def _add_to(record: CandidateRecord, application, payload, upload, read, repository, users, destination, now):
     """File the application under a candidate who is already here."""
+    # Reading a resume takes minutes, and a recruiter may have edited them since.
+    record = repository.get(record.id) or record
     typed = _typed_profile(payload)
     # Blank ways to reach them are filled; what a recruiter already has is not touched.
     profile = _fill_blanks(record.profile, typed, only=("full_name", "email", "phone"))

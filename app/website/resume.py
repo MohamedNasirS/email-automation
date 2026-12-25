@@ -11,8 +11,10 @@ who can press the button again. Here the difference decides what happens next:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import subprocess
+from dataclasses import dataclass, replace
 from datetime import date
+from pathlib import Path
 from typing import Optional
 
 from app.ai.resume_parser import ResumeParser
@@ -25,6 +27,7 @@ from app.core.exceptions import (
 )
 from app.core.models import CandidateProfile, ExtractedDocument
 from app.extraction.jobs import OCRJobError
+from app.extraction.text_extractor import doc_to_docx
 from app.logging_config import get_logger
 from app.services.candidate_upload_intake import UploadedDocument, _curated_profile
 from app.services.resume_store import ResumeRejected, validate_resume
@@ -46,6 +49,23 @@ class ResumeRead:
     profile: Optional[CandidateProfile] = None
     extracted: Optional[ExtractedDocument] = None
     birth_date: Optional[date] = None
+
+
+def unnamed(upload: UploadedDocument) -> UploadedDocument:
+    """The same file as "resume.pdf": every step of the reader logs the name it
+    is given, and people name their resume after themselves."""
+    return replace(upload, filename=f"resume{Path(upload.filename).suffix.lower()}")
+
+
+def _for_ocr(upload: UploadedDocument) -> UploadedDocument:
+    """The file as the OCR service takes it, which is not as an old Word file."""
+    upload = unnamed(upload)
+    if not upload.filename.endswith(".doc"):
+        return upload
+    try:
+        return replace(upload, data=doc_to_docx(upload.data), filename="resume.docx")
+    except subprocess.SubprocessError as exc:
+        raise TextExtractionError("The old Word file could not be converted.") from exc
 
 
 def _unusable(code: str, message: str) -> ResumeRead:
@@ -74,7 +94,8 @@ def read_resume(upload: UploadedDocument, *, parser=None) -> ResumeRead:
         return _unavailable()
 
     try:
-        parsed, extracted = (parser or ResumeParser()).parse_file(upload.data, upload.filename)
+        readable = _for_ocr(upload)
+        parsed, extracted = (parser or ResumeParser()).parse_file(readable.data, readable.filename)
     except ForeignNationalityError as exc:
         return ResumeRead("refused", "foreign_nationality", str(exc))
     except Exception as exc:  # noqa: BLE001 - sorted into the two answers above

@@ -576,7 +576,7 @@ class ResumeParser:
                         info = dict(profile.additional_info or {})
                         info["extraction_source"] = "veris_ocr_api"
                         profile.additional_info = info
-                        log.info("Veris Resume API successfully parsed profile for %s (%s)", profile.full_name, profile.email)
+                        log.info("Veris Resume API successfully parsed a profile")
                         return profile, veris_extracted
                 except Exception as exc:
                     if recorder is not None and isinstance(exc, OCRJobError) and not exc.retryable:
