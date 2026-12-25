@@ -477,7 +477,13 @@ ATTACHMENT_KINDS = (
     "offer_letter",
     "other",
     "previous_cv",
+    #: A resume from the website that did not become the candidate's own CV:
+    #: they already have one, or OCR could not read it. Set by the server only.
+    "website_resume",
 )
+
+#: Kinds the server assigns; a recruiter can neither pick nor change them.
+SERVER_ATTACHMENT_KINDS = ("previous_cv", "website_resume")
 
 
 class CandidateAttachment(BaseModel):
@@ -594,13 +600,13 @@ OUTCOME_TO_EVALUATION_STATUS = {
 # "whatsapp" is the recruitment bot, where a CV is required for some
 # destination/job combinations and not for others — a question the CV policy
 # answers, not the caller.
-CANDIDATE_SOURCES = ("email", "whatsapp", "manual", "upload")
+CANDIDATE_SOURCES = ("email", "whatsapp", "manual", "upload", "website")
 
 
 #: Where a contact number came from. Not a preference order — a WhatsApp number
 #: is not "better" than the one on the CV, it is a different fact about the same
 #: person, and a documentation officer ringing them needs to know which is which.
-CONTACT_SOURCES = ("whatsapp", "resume", "email", "manual")
+CONTACT_SOURCES = ("whatsapp", "resume", "email", "manual", "website")
 
 
 class CandidateContact(BaseModel):
@@ -699,6 +705,38 @@ class AgentSubmission(BaseModel):
     received_at: Optional[datetime] = None
 
 
+class WebsiteApplication(BaseModel):
+    """One application this person sent through adiragroups.com.
+
+    A candidate can apply more than once, so these are a list on the record.
+    `application_id` is the website's own id and makes a retry recognisable.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    application_id: str
+    #: Which form: "job" or "jobseeker".
+    form: str = "job"
+    submitted_at: Optional[datetime] = None
+    received_at: Optional[datetime] = None
+    #: The job they applied for, as the website listed it.
+    job_id: Optional[str] = None
+    job_title: Optional[str] = None
+    job_country: Optional[str] = None
+    #: As typed on the form.
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    #: A different address printed on the resume. Contacts hold phone numbers only.
+    resume_email: Optional[str] = None
+    #: ISO date read off the resume. Kept here and not on the profile, because
+    #: job matching reads the profile's date and this must not change matching.
+    date_of_birth: Optional[str] = None
+    resume_filename: Optional[str] = None
+    #: What happened to the file: "read", "none", "missing", or a failure code.
+    resume_outcome: Optional[str] = None
+
+
 class CandidateRecord(BaseModel):
     """The full MongoDB document for one ingested candidate."""
 
@@ -711,8 +749,13 @@ class CandidateRecord(BaseModel):
     # reads back as what it actually is. There is no backfill to run.
     # "agent" is a résumé a Sourcing Hub agent sent on WhatsApp; who sent it is
     # in `submitted_by_agent`.
-    source: Literal["email", "whatsapp", "manual", "upload", "agent"] = "email"
+    # "website" is an application sent through adiragroups.com; what they applied
+    # for is in `website_applications`.
+    source: Literal["email", "whatsapp", "manual", "upload", "agent", "website"] = "email"
     submitted_by_agent: Optional[AgentSubmission] = None
+    #: Applications sent through the website, oldest first. Also filled on a
+    #: candidate from any other source who later applies there.
+    website_applications: List[WebsiteApplication] = Field(default_factory=list)
     # Receiving business line for WhatsApp candidates. `source_bot_id` is the
     # Meta phone-number id fallback when the caller cannot supply its display number.
     source_bot_number: Optional[str] = None
@@ -957,6 +1000,13 @@ class CandidateRecord(BaseModel):
                 raise ValueError("an administrator-uploaded candidate cannot have source_email")
             if self.source in ("upload", "agent") and self.resume is None:
                 raise ValueError("an uploaded candidate must have a resume")
+            return self
+
+        # The website's form takes a resume when there is one and the typed
+        # details when there is not, so neither a file nor an email is required.
+        if self.source == "website":
+            if self.source_email is not None:
+                raise ValueError("a website candidate cannot have source_email")
             return self
 
         # WhatsApp. No source_email is expected, and inventing one would be a

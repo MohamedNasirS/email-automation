@@ -11,7 +11,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Collection, Dict, List, Optional, Sequence
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -19,7 +19,15 @@ from pymongo import ASCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.core.crm_ids import candidate_code
-from app.core.models import CandidateAttachment, CandidateProfile, CandidateRecord, StoredResume
+from app.core.models import (
+    SERVER_ATTACHMENT_KINDS,
+    CandidateAttachment,
+    CandidateContact,
+    CandidateProfile,
+    CandidateRecord,
+    StoredResume,
+    WebsiteApplication,
+)
 from app.db import whatsapp_compat
 from app.db.mongo import get_candidates_collection, get_db
 from app.logging_config import get_logger
@@ -365,7 +373,9 @@ class CandidateRepository:
             # Without this, the old file arriving again by email would no
             # longer be recognised and would create the person a second time.
             doc = self._coll.find_one({
-                "attachments": {"$elemMatch": {"kind": "previous_cv", "sha256": resume_hash}},
+                "attachments": {"$elemMatch": {
+                    "kind": {"$in": list(SERVER_ATTACHMENT_KINDS)}, "sha256": resume_hash,
+                }},
             })
         return CandidateRecord.from_mongo(doc) if doc else None
 
@@ -423,6 +433,75 @@ class CandidateRepository:
         doc = self._coll.find_one({"$or": ors}, sort=[("created_at", ASCENDING)])
         return CandidateRecord.from_mongo(doc) if doc else None
 
+    def list_by_phone_key(self, phone_key: Optional[str], limit: int = 50) -> List[CandidateRecord]:
+        """Everyone on this number, oldest first.
+
+        `find_by_email_or_phone` returns one person. A shared family or agent
+        phone has several, and deciding which of them an applicant is means
+        looking at all of them.
+        """
+        if not phone_key:
+            return []
+        cursor = self._coll.find({"phone_key": phone_key}).sort("created_at", ASCENDING).limit(limit)
+        return [CandidateRecord.from_mongo(doc) for doc in cursor]
+
+    def find_by_website_application(self, application_id: Optional[str]) -> Optional[CandidateRecord]:
+        """The candidate a website application was already filed under, if any."""
+        if not application_id:
+            return None
+        doc = self._coll.find_one({"website_applications.application_id": application_id})
+        return CandidateRecord.from_mongo(doc) if doc else None
+
+    def add_website_application(
+        self,
+        candidate_id: str,
+        application: "WebsiteApplication",
+        *,
+        contacts: Sequence["CandidateContact"] = (),
+        attachment: Optional["CandidateAttachment"] = None,
+    ) -> bool:
+        """File one more website application under an existing candidate.
+
+        The application and its file are written together, and only while the
+        application is not on the record yet, so a retry adds neither twice.
+        Returns False when it was already there or the candidate is gone.
+        """
+        from app.core.models import utcnow
+
+        push: dict = {"website_applications": application.model_dump(mode="python", exclude_none=True)}
+        if attachment is not None:
+            push["attachments"] = attachment.model_dump(mode="python")
+        result = self._coll.update_one(
+            {
+                **_id_filter(candidate_id),
+                "website_applications.application_id": {"$ne": application.application_id},
+            },
+            {"$push": push, "$set": {"updated_at": utcnow()}},
+        )
+        for contact in contacts:
+            self._merge_contact(candidate_id, contact)
+        return bool(result.modified_count)
+
+    def _merge_contact(self, candidate_id: str, contact: "CandidateContact") -> None:
+        """Add a number, or add its sources to the entry that already has it."""
+        doc = self._coll.find_one(_id_filter(candidate_id), {"contacts": 1}) or {}
+        for index, stored in enumerate(doc.get("contacts") or []):
+            known = CandidateContact.model_validate(stored)
+            if known.key != contact.key:
+                continue
+            self._coll.update_one(
+                _id_filter(candidate_id),
+                {"$set": {
+                    f"contacts.{index}.sources": list(dict.fromkeys([*known.sources, *contact.sources])),
+                    f"contacts.{index}.last_seen_at": contact.last_seen_at or known.last_seen_at,
+                }},
+            )
+            return
+        self._coll.update_one(
+            _id_filter(candidate_id),
+            {"$push": {"contacts": contact.model_dump(mode="python", exclude_none=True)}},
+        )
+
     def adopt_idempotency_key(self, candidate_id: str, key: Optional[str]) -> bool:
         """Record which conversation this candidate came from, if none is on file.
 
@@ -457,12 +536,18 @@ class CandidateRepository:
         return bool(result.modified_count)
 
     # ---- writes ----------------------------------------------------------- #
-    def insert(self, record: CandidateRecord) -> str:
+    def insert(self, record: CandidateRecord, *, not_same_as: Collection[str] = ()) -> str:
+        """Store a new candidate, or return the id of the one they already are.
+
+        `not_same_as` names candidates on the same phone that the caller has
+        compared and judged to be other people. The phone check skips them; the
+        stronger identities (passport, file, email) still apply.
+        """
         # Intake routes check for duplicates before calling insert, but that
         # lookup is not atomic. Two concurrent routes can both see no match.
         # Repeat the identity decision while holding a short distributed lease.
         with _LOCAL_CREATION_LOCK, self._creation_lock(record):
-            existing = self._find_insert_duplicate(record)
+            existing = self._find_insert_duplicate(record, not_same_as)
             if existing:
                 log.info(
                     "Candidate insert %s resolved to existing candidate %s",
@@ -476,14 +561,16 @@ class CandidateRepository:
             except DuplicateKeyError:
                 # Unique indexes remain the final defence. Resolve the winner
                 # rather than returning a 500 for a harmless concurrent retry.
-                existing = self._find_insert_duplicate(record)
+                existing = self._find_insert_duplicate(record, not_same_as)
                 if existing:
                     return existing.id
                 raise
         log.info("Inserted candidate %s (%s)", record.id, record.profile.full_name)
         return record.id
 
-    def _find_insert_duplicate(self, record: CandidateRecord) -> Optional[CandidateRecord]:
+    def _find_insert_duplicate(
+        self, record: CandidateRecord, not_same_as: Collection[str] = ()
+    ) -> Optional[CandidateRecord]:
         """Resolve identities using the same strengths as all intake routes."""
         # Passport identifies the person even when a stale conversation key
         # points elsewhere. Names are deliberately not identities.
@@ -502,7 +589,13 @@ class CandidateRepository:
 
         if not record.phone_key:
             return None
-        existing = self.find_by_email_or_phone(None, record.phone_key)
+        if not_same_as:
+            existing = next(
+                (c for c in self.list_by_phone_key(record.phone_key) if c.id not in not_same_as),
+                None,
+            )
+        else:
+            existing = self.find_by_email_or_phone(None, record.phone_key)
         if not existing:
             return None
 

@@ -43,6 +43,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 from app.config import settings
 from app.core.models import (
     ATTACHMENT_KINDS,
+    SERVER_ATTACHMENT_KINDS,
     EVALUATION_STATUSES,
     OUTCOME_TO_EVALUATION_STATUS,
     OUTCOMES_RETURNING_TO_POOL,
@@ -1732,7 +1733,7 @@ def add_candidate_attachment(
     user: dict = Depends(require_page("candidates")),
 ) -> dict:
     """Attach a certificate, letter, photo or other document to a candidate."""
-    if kind not in ATTACHMENT_KINDS or kind == "previous_cv":
+    if kind not in ATTACHMENT_KINDS or kind in SERVER_ATTACHMENT_KINDS:
         raise HTTPException(status_code=422, detail="Choose what kind of document this is.")
     if len(label) > 120:
         raise HTTPException(status_code=422, detail="Keep the description under 120 characters.")
