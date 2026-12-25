@@ -42,6 +42,9 @@ SLA_ALERT = "sla_alert"
 CANDIDATE_REJECTED = "candidate_rejected"
 #: Somebody already on file applied again through the website.
 CANDIDATE_REAPPLIED = "candidate_reapplied"
+#: A website query or employer request is now yours, or, for an admin, has nobody.
+GENERAL_QUERY_ASSIGNED = "general_query_assigned"
+EMPLOYER_REQUEST_ASSIGNED = "employer_request_assigned"
 ATTENDANCE_REQUEST = "attendance_request"
 REIMBURSEMENT_REQUEST = "reimbursement_request"
 #: A candidate marked "callback" (rang, no answer) is due another call.

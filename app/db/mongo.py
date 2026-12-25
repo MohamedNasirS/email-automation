@@ -476,8 +476,10 @@ def ensure_indexes() -> None:
     # Durable "already ingested / user deleted" ledger, the accounts, and the
     # notification feed — the last of which carries the TTL that stops the
     # collection growing without bound, so it is not optional.
+    from app.assignment.turns import ensure_turn_indexes
     from app.db.b2b_enquiries import ensure_b2b_indexes
     from app.db.bot_suppression_numbers import ensure_bot_suppression_indexes
+    from app.db.general_queries import ensure_general_query_indexes
     from app.db.identity_records import ensure_identity_indexes
     from app.db.ingestion_state import ensure_ingestion_state_indexes
     from app.db.ingestion_checkpoints import ensure_ingestion_checkpoint_indexes
@@ -508,6 +510,9 @@ def ensure_indexes() -> None:
     # `idempotency_key` is the one that matters: without it a retried
     # submission becomes a second vacancy and the agency fills one job twice.
     ensure_b2b_indexes()
+    # Website queries, and whose turn it is to get the next one.
+    ensure_general_query_indexes()
+    ensure_turn_indexes()
     ensure_bot_suppression_indexes()
     # The jobs and countries an admin edits, and the CV rules hanging off them.
     # Seeded here rather than by a migration script so a fresh database answers
@@ -528,7 +533,7 @@ def ensure_indexes() -> None:
 
     log.info(
         "MongoDB indexes ensured on '%s', 'sourcing_clients', 'job_orders', "
-        "'b2b_enquiries', 'ingest_ledger', 'users', 'notifications', "
+        "'b2b_enquiries', 'general_queries', 'ingest_ledger', 'users', 'notifications', "
         "'ingestion_state', '%s' and '%s'",
         coll.name,
         settings.mongo_aadhaar_collection,

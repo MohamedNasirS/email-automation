@@ -69,8 +69,10 @@ class World:
 
         monkeypatch.setattr(settings, "veris_ocr_api_key", "key")
         monkeypatch.setattr(mongo, "get_db", lambda: self.database)
-        for module in ("app.db.notifications", "app.db.users", "app.db.b2b_enquiries", "app.db.repository"):
+        for module in ("app.db.notifications", "app.db.users", "app.db.b2b_enquiries", "app.db.repository",
+                       "app.db.general_queries"):
             monkeypatch.setattr(f"{module}.get_db", lambda: self.database)
+        self._monkeypatch = monkeypatch
         monkeypatch.setattr("app.services.resume_store.get_storage_backend", lambda *_: self.files)
         monkeypatch.setattr("app.services.candidate_upload_intake.get_storage_backend", lambda *_: self.files)
         monkeypatch.setattr("app.api.websocket.publish_event", lambda event: self.events.append(event) or True)
@@ -88,6 +90,17 @@ class World:
 
     def as_user(self, user_id):
         return self.users.get(user_id).to_public()
+
+    def client(self, user_id):
+        """The API as one signed-in account sees it. One client at a time."""
+        from fastapi.testclient import TestClient
+
+        from app.api import routes
+
+        for module in ("app.api.routes", "app.general_queries"):
+            self._monkeypatch.setattr(f"{module}.users", self.users)
+        self._monkeypatch.setitem(routes.app.dependency_overrides, routes.current_user, lambda: self.as_user(user_id))
+        return TestClient(routes.app)
 
     # ---- what happened ---------------------------------------------------- #
     def candidates(self):

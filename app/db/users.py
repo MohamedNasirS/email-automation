@@ -58,6 +58,7 @@ PAGES = (
     "mapping-candidates",
     "sourcing",
     "b2b-enquiries",
+    "general-queries",
     "data-management",
     "users",
     "call-tracking",
@@ -103,9 +104,10 @@ ROLE_DEFAULT_PAGES = {
     # "inbox" is on the floor too, and for the same reason it is safe there:
     # the page shows the chats of the WhatsApp numbers an account owns or was
     # given (`app.inbox.store.can_use`), so with no number it shows nothing.
+    # "general-queries" likewise: the website queries assigned to them.
     STAFF_ROLE: {
         "candidates", "candidate-entry", "tasks", "inbox", "mapping-candidates",
-        "attendance", "payroll", "settings",
+        "attendance", "payroll", "general-queries", "settings",
     },
 }
 

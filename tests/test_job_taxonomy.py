@@ -201,9 +201,10 @@ def test_an_admin_reaches_every_page():
 #: queue reaches the follow-ups that queue produced. "mapping-candidates" is
 #: there for the same reason: the job-order steps of their own candidates.
 #: "inbox" likewise: the chats of the WhatsApp numbers they own or were given.
+#: "general-queries" likewise: only the website queries assigned to them.
 STAFF_FLOOR = [
     "candidates", "candidate-entry", "tasks", "inbox", "attendance", "payroll",
-    "mapping-candidates", "settings",
+    "mapping-candidates", "general-queries", "settings",
 ]
 
 

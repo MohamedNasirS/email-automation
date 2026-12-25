@@ -28,7 +28,7 @@ from typing import Dict, List, Tuple
 from app.config import settings
 from app.db import notifications as store
 from app.db.notifications import NotificationRepository
-from app.db.users import UserRepository
+from app.db.users import ADMIN_ROLE, UserRepository
 from app.logging_config import get_logger
 from app.staff_whatsapp import relay_assignment, relay_sla_breach
 
@@ -268,6 +268,73 @@ def notify_candidate_rejected(
         log.warning("Could not push the rejection event: %s", exc)
 
     return notified
+
+
+def notify_work_assigned(
+    staff_id: str,
+    *,
+    kind: str,
+    title: str,
+    message: str,
+    repo: NotificationRepository | None = None,
+) -> int:
+    """Tell somebody that a website query or employer request is theirs. Never raises."""
+    return _tell([staff_id], {"channel": "staff", "target_user_id": staff_id}, kind, title, message, repo)
+
+
+def notify_admins_unassigned(
+    kind: str,
+    title: str,
+    message: str,
+    *,
+    repo: NotificationRepository | None = None,
+    users: UserRepository | None = None,
+) -> int:
+    """Tell the admins that work arrived and nobody could be given it. Never raises."""
+    try:
+        admins = _admin_ids(users or UserRepository())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not read the admins to tell (%s); pushing only", exc)
+        admins = []
+    return _tell(admins, {"channel": "admin", "target_role": ADMIN_ROLE}, kind, title, message, repo)
+
+
+def _tell(user_ids: List[str], audience: dict, kind: str, title: str, message: str,
+          repo: NotificationRepository | None) -> int:
+    """One bell entry per person, and one on-screen alert for the audience."""
+    from app.api import websocket as ws  # imported here: routes import both ways
+
+    notified = 0
+    try:
+        repo = repo or NotificationRepository()
+        for user_id in user_ids:
+            repo.record(user_id, type=kind, title=title, message=message)
+            notified += 1
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not store the %s notification: %s", kind, exc)
+    try:
+        ws.publish_event({"type": kind, "title": title, "message": message, **audience})
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not push the %s event: %s", kind, exc)
+    return notified
+
+
+def publish_work_changed(event_type: str, record_id: str, owner_ids: List[str | None], *,
+                         users: UserRepository | None = None) -> None:
+    """Have open lists reload: the owners', the managers' and the admins'.
+
+    Only the id travels. What changed is read back through the API, which decides
+    what each person may see. Never raises.
+    """
+    from app.api import websocket as ws  # imported here: routes import both ways
+
+    try:
+        managers = [user.id for user in (users or UserRepository()).list_managers()]
+        audience = list(dict.fromkeys(uid for uid in (*owner_ids, *managers) if uid))
+        ws.publish_event({"type": event_type, "id": record_id, "channel": "work",
+                          "target_user_ids": audience, "target_role": ADMIN_ROLE})
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not push the %s event: %s", event_type, exc)
 
 
 def notify_sla_breaches(
