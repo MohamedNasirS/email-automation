@@ -2457,10 +2457,25 @@ def get_job_order_poster(name: str) -> Response:
 #  the integration section; these are the endpoints the screen uses, and they
 #  take a staff session.
 #
-#  Visible only to accounts explicitly granted the B2B Enquiries page. An
-#  enquiry carries a company's contact details and its hiring plans, so a user
-#  without that page receives the same 404 as an endpoint that does not exist.
+#  The whole list is for accounts granted the B2B Enquiries page. An enquiry
+#  carries a company's contact details and its hiring plans, so a user without
+#  that page receives the same 404 as an endpoint that does not exist.
+#
+#  The one exception is work given to them: a request sent through the website is
+#  assigned to a staff member on arrival, and a staff member without the page can
+#  read those, and change their status and notes. Nothing else.
 # --------------------------------------------------------------------------- #
+
+
+def _b2b_scope(user: dict) -> str | None:
+    """Whose enquiries this account is limited to: its own, or None for all."""
+    return None if _has_page(user, "b2b-enquiries") else user["id"]
+
+
+def _b2b_manager(user: dict = Depends(require_page("b2b-enquiries"))) -> dict:
+    if user.get("role") == STAFF_ROLE:
+        raise HTTPException(status_code=403, detail="Only an admin or a manager can reassign a request")
+    return user
 
 
 def _enquiry_json(doc: dict) -> dict:
@@ -2473,7 +2488,7 @@ def _enquiry_json(doc: dict) -> dict:
     from datetime import datetime as _dt
 
     out = {k: v for k, v in doc.items() if k != "_id"}
-    for field in ("received_at", "updated_at", "handled_at"):
+    for field in ("received_at", "updated_at", "handled_at", "assigned_at"):
         value = out.get(field)
         if isinstance(value, _dt):
             out[field] = value.isoformat()
@@ -2550,9 +2565,9 @@ class ConvertEnquiryIn(BaseModel):
 def list_b2b_enquiries(
     status: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=2000),
-    _user: dict = Depends(require_page("b2b-enquiries")),
+    user: dict = Depends(current_user),
 ) -> dict:
-    """Every enquiry, newest first, with the per-state counts beside them.
+    """Every enquiry this account may see, newest first, with the per-state counts.
 
     The counts are computed over the whole collection rather than over the page
     that came back, so the tab that reads "Converted 12" still reads 12 while
@@ -2560,8 +2575,20 @@ def list_b2b_enquiries(
     """
     from app.db.b2b_enquiries import STATUSES, list_enquiries, status_counts
 
-    items = [_enquiry_json(doc) for doc in list_enquiries(status=status, limit=limit)]
-    return {"items": items, "counts": status_counts(), "statuses": list(STATUSES)}
+    mine = _b2b_scope(user)
+    items = [_enquiry_json(doc) for doc in list_enquiries(status=status, staff_id=mine, limit=limit)]
+    return {
+        "items": items,
+        "counts": status_counts(mine),
+        "statuses": list(STATUSES),
+        "scope": "mine" if mine else "all",
+    }
+
+
+@app.get("/b2b-enquiries/assignees")
+def list_b2b_assignees(_user: dict = Depends(_b2b_manager)) -> dict:
+    """Who a website request can be given to."""
+    return {"items": [{"id": member.id, "name": member.name} for member in users.list_assignable_staff()]}
 
 
 @app.post("/b2b-enquiries/manual", status_code=201)
@@ -2582,10 +2609,10 @@ def create_manual_b2b_enquiry(payload: EnquiryIn, user: dict = Depends(require_p
 
 
 @app.get("/b2b-enquiries/{enquiry_id}")
-def get_b2b_enquiry(enquiry_id: str, _user: dict = Depends(require_page("b2b-enquiries"))) -> dict:
+def get_b2b_enquiry(enquiry_id: str, user: dict = Depends(current_user)) -> dict:
     from app.db.b2b_enquiries import get_enquiry
 
-    doc = get_enquiry(enquiry_id)
+    doc = get_enquiry(enquiry_id, _b2b_scope(user))
     if not doc:
         raise HTTPException(status_code=404, detail="Enquiry not found")
     return _enquiry_json(doc)
@@ -2593,7 +2620,7 @@ def get_b2b_enquiry(enquiry_id: str, _user: dict = Depends(require_page("b2b-enq
 
 @app.patch("/b2b-enquiries/{enquiry_id}")
 def update_b2b_enquiry(
-    enquiry_id: str, payload: EnquiryPatch, user: dict = Depends(require_page("b2b-enquiries"))
+    enquiry_id: str, payload: EnquiryPatch, user: dict = Depends(current_user)
 ) -> dict:
     """Edit an enquiry, or move it along.
 
@@ -2604,18 +2631,54 @@ def update_b2b_enquiry(
     """
     from app.db.b2b_enquiries import update_enquiry
 
-    changes = payload.model_dump(exclude_none=True)
+    mine = _b2b_scope(user)
+    # Without the page, the request's own details are not theirs to rewrite.
+    changes = payload.model_dump(exclude_none=True, include={"status", "notes"} if mine else None)
     # Who moved it. Recorded from the session rather than accepted from the
     # body: an audit field a caller can set is not one.
     if changes.get("status") in ("reviewing", "closed"):
         changes.setdefault("handled_by", user.get("email") or "")
 
     try:
-        doc = update_enquiry(enquiry_id, changes)
+        doc = update_enquiry(enquiry_id, changes, staff_id=mine)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not doc:
         raise HTTPException(status_code=404, detail="Enquiry not found")
+    return {"status": "ok", "enquiry": _enquiry_json(doc)}
+
+
+class AssignEnquiryIn(BaseModel):
+    staff_id: str
+
+
+@app.post("/b2b-enquiries/{enquiry_id}/assign")
+def assign_b2b_enquiry(
+    enquiry_id: str, payload: AssignEnquiryIn, user: dict = Depends(_b2b_manager)
+) -> dict:
+    """Give a website request to another staff member. The others have no owner."""
+    from app.db.b2b_enquiries import announce, assign_enquiry, describe_sender, get_enquiry
+
+    before = get_enquiry(enquiry_id)
+    if not before:
+        raise HTTPException(status_code=404, detail="Enquiry not found")
+    if before.get("source") != "website":
+        raise HTTPException(status_code=409, detail="Only requests from the website have an owner")
+    member = next((m for m in users.list_assignable_staff() if m.id == payload.staff_id), None)
+    if not member:
+        raise HTTPException(status_code=422, detail="Choose an active staff member")
+
+    doc = assign_enquiry(enquiry_id, member)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Enquiry not found")
+    if before.get("assigned_staff_id") != member.id:
+        announce(
+            doc,
+            f"Employer request from {describe_sender(doc)} was given to you by {user.get('name') or 'an admin'}.",
+            users=users,
+            previous=before.get("assigned_staff_id"),
+        )
+        log.info("B2B enquiry %s given to %s by %s", enquiry_id, member.id, user.get("id"))
     return {"status": "ok", "enquiry": _enquiry_json(doc)}
 
 

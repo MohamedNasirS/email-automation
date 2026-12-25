@@ -39,8 +39,10 @@ from typing import Any, Dict, List, Optional
 from pymongo import ASCENDING, DESCENDING
 from pymongo.errors import DuplicateKeyError
 
+from app.assignment.turns import take_turn
 from app.db.dedup import normalize_phone
 from app.db.mongo import ensure_index, get_db
+from app.db.users import User, UserRepository
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -66,7 +68,14 @@ ASSIGNABLE_STATUSES = ("new", "reviewing", "closed")
 PARTY_TYPES = ("agent", "association", "client")
 
 #: Where the enquiry came in from.
-SOURCES = ("whatsapp", "manual")
+SOURCES = ("whatsapp", "manual", "website")
+
+#: The turn order for website requests (`app/assignment/turns.py`). They are the
+#: only enquiries given an owner on arrival; the others are anybody's to pick up.
+QUEUE = "employer_requests"
+
+#: The states in which somebody still has to do something.
+OPEN_STATUSES = ("new", "reviewing")
 
 
 def utcnow() -> datetime:
@@ -102,6 +111,10 @@ def ensure_b2b_indexes() -> None:
     )
     # "Has this agent been in touch before?" — asked when an enquiry is opened.
     ensure_index(coll, [("phone_key", ASCENDING)], "b2b_phone_key_idx", sparse=True)
+    # A staff member's own website requests.
+    ensure_index(
+        coll, [("assigned_staff_id", ASCENDING), ("received_at", DESCENDING)], "b2b_owner_idx"
+    )
 
 
 def new_enquiry_id() -> str:
@@ -137,7 +150,17 @@ def _clean(value: Any) -> Any:
     return value.strip() if isinstance(value, str) else value
 
 
-def build_document(payload: Dict[str, Any], *, source: str = "whatsapp") -> Dict[str, Any]:
+def _ownership(member: Optional[User]) -> Dict[str, Any]:
+    return {
+        "assigned_staff_id": member.id if member else None,
+        "assigned_staff_name": member.name if member else None,
+        "assigned_at": utcnow() if member else None,
+    }
+
+
+def build_document(
+    payload: Dict[str, Any], *, source: str = "whatsapp", owner: Optional[User] = None
+) -> Dict[str, Any]:
     """One enquiry, as it is stored.
 
     Every field the collection has is written on every insert, present in the
@@ -193,6 +216,7 @@ def build_document(payload: Dict[str, Any], *, source: str = "whatsapp") -> Dict
         "sourcing_client_id": None,
         "sourcing_client_name": "",
         # ---- what the agency did about it ---- #
+        **_ownership(owner),
         "converted_job_order_id": None,
         "handled_by": "",
         "handled_at": None,
@@ -273,7 +297,9 @@ def _fold(value: Optional[str]) -> str:
     return " ".join((value or "").split()).casefold()
 
 
-def record_enquiry(payload: Dict[str, Any], *, source: str = "whatsapp") -> tuple[Dict[str, Any], bool]:
+def record_enquiry(
+    payload: Dict[str, Any], *, source: str = "whatsapp", owner: Optional[User] = None
+) -> tuple[Dict[str, Any], bool]:
     """Store one enquiry. Returns `(document, created)`.
 
     `created` is False when this exact submission has already been accepted, in
@@ -281,7 +307,7 @@ def record_enquiry(payload: Dict[str, Any], *, source: str = "whatsapp") -> tupl
     A caller that retries after a timeout gets the same enquiry id back and the
     recruiter sees one enquiry, which is the whole point of the key.
     """
-    doc = attach_sourcing_match(build_document(payload, source=source))
+    doc = attach_sourcing_match(build_document(payload, source=source, owner=owner))
     key = doc.get("idempotency_key")
 
     if key:
@@ -304,24 +330,80 @@ def record_enquiry(payload: Dict[str, Any], *, source: str = "whatsapp") -> tupl
     return doc, True
 
 
+def record_website_enquiry(
+    fields: Dict[str, Any], *, database, users: UserRepository
+) -> tuple[Dict[str, Any], bool]:
+    """Store an employer's request from the website, give it an owner and tell them.
+
+    Returns `(document, created)` as `record_enquiry` does. A repeat is looked up
+    first so that it does not use up somebody's turn.
+    """
+    existing = database[COLLECTION].find_one({"idempotency_key": fields["idempotency_key"]}, {"_id": 0})
+    if existing:
+        return existing, False
+    owner = take_turn(QUEUE, users.list_assignable_staff(), database)
+    doc, created = record_enquiry(fields, source="website", owner=owner)
+    if created:
+        announce(doc, f"New employer request from {describe_sender(doc)}.", users=users)
+    return doc, created
+
+
+def describe_sender(doc: Dict[str, Any]) -> str:
+    """`Khalid A, Gulf Steel`, or whichever of the two they gave."""
+    return ", ".join(v for v in (doc.get("contact_name"), doc.get("company_name")) if v) or "a visitor"
+
+
+def announce(doc: Dict[str, Any], message: str, *, users: UserRepository, previous: Optional[str] = None) -> None:
+    """Tell the owner, or the admins when there is none, and refresh open screens."""
+    from app import notifications
+
+    if doc["assigned_staff_id"]:
+        notifications.notify_work_assigned(
+            doc["assigned_staff_id"], kind=notifications.store.EMPLOYER_REQUEST_ASSIGNED,
+            title="Employer request assigned", message=message)
+    else:
+        notifications.notify_admins_unassigned(
+            notifications.store.EMPLOYER_REQUEST_ASSIGNED, "Employer request without an owner",
+            f"{message} No staff account could take it, so it has no owner.", users=users)
+    notifications.publish_work_changed(
+        "b2b_enquiries_changed", doc["id"], [doc["assigned_staff_id"], previous], users=users)
+
+
+def assign_enquiry(
+    enquiry_id: str, member: Optional[User], *, guard: Optional[Dict[str, Any]] = None
+) -> Optional[Dict[str, Any]]:
+    """Give an enquiry to `member`, or to nobody. `guard` must still be true of it."""
+    result = collection().update_one(
+        {"id": enquiry_id, **(guard or {})}, {"$set": {**_ownership(member), "updated_at": utcnow()}}
+    )
+    return get_enquiry(enquiry_id) if result.matched_count else None
+
+
+def _owned_by(staff_id: Optional[str]) -> Dict[str, Any]:
+    return {"assigned_staff_id": staff_id} if staff_id else {}
+
+
 def list_enquiries(
     *,
     status: Optional[str] = None,
+    staff_id: Optional[str] = None,
     limit: int = 500,
 ) -> List[Dict[str, Any]]:
-    """Newest first, optionally narrowed to one state."""
-    query: Dict[str, Any] = {}
+    """Newest first, optionally narrowed to one state or one owner."""
+    query: Dict[str, Any] = _owned_by(staff_id)
     if status and status in STATUSES:
         query["status"] = status
     cursor = collection().find(query, {"_id": 0}).sort("received_at", DESCENDING).limit(limit)
     return list(cursor)
 
 
-def get_enquiry(enquiry_id: str) -> Optional[Dict[str, Any]]:
-    return collection().find_one({"id": enquiry_id}, {"_id": 0})
+def get_enquiry(enquiry_id: str, staff_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    return collection().find_one({"id": enquiry_id, **_owned_by(staff_id)}, {"_id": 0})
 
 
-def update_enquiry(enquiry_id: str, changes: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def update_enquiry(
+    enquiry_id: str, changes: Dict[str, Any], *, staff_id: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
     """Apply an allow-listed set of edits and return the enquiry as it now is.
 
     An allow-list rather than a `$set` of whatever arrived: `received_at`,
@@ -378,7 +460,7 @@ def update_enquiry(enquiry_id: str, changes: Dict[str, Any]) -> Optional[Dict[st
             updates[field] = _clean(value)
 
     if not updates:
-        return get_enquiry(enquiry_id)
+        return get_enquiry(enquiry_id, staff_id)
 
     updates["updated_at"] = utcnow()
     # A recruiter touching an enquiry for the first time is what "someone is on
@@ -386,7 +468,9 @@ def update_enquiry(enquiry_id: str, changes: Dict[str, Any]) -> Optional[Dict[st
     if updates.get("status") in ("reviewing", "closed"):
         updates["handled_at"] = utcnow()
 
-    result = collection().update_one({"id": enquiry_id}, {"$set": updates})
+    # The owner is part of the write, so somebody whose request was just given to
+    # a colleague cannot still change it.
+    result = collection().update_one({"id": enquiry_id, **_owned_by(staff_id)}, {"$set": updates})
     if result.matched_count == 0:
         return None
     return get_enquiry(enquiry_id)
@@ -423,7 +507,7 @@ def delete_enquiry(enquiry_id: str) -> bool:
     return collection().delete_one({"id": enquiry_id}).deleted_count > 0
 
 
-def status_counts() -> Dict[str, int]:
+def status_counts(staff_id: Optional[str] = None) -> Dict[str, int]:
     """How many enquiries sit in each state, including the states with none.
 
     Every key is present whether or not the database has a row for it, so the
@@ -432,8 +516,9 @@ def status_counts() -> Dict[str, int]:
     """
     counts = {status: 0 for status in STATUSES}
     try:
+        owned = [{"$match": _owned_by(staff_id)}] if staff_id else []
         for row in collection().aggregate(
-            [{"$group": {"_id": "$status", "n": {"$sum": 1}}}]
+            [*owned, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]
         ):
             status = normalise_status(row.get("_id"))
             counts[status] = counts.get(status, 0) + int(row.get("n") or 0)
