@@ -28,7 +28,7 @@
 .metricCaption:hover svg, .metricCaption:focus-visible svg { opacity: 1; }
 .metricDescription { margin-top: 6px; color: var(--text-muted); font-size: 13px; line-height: 1.6; max-width: 30ch; }
 .distribution { width: 100%; padding: 7px 0 3px; }
-.distributionBlocks { display: flex; height: 79px; gap: 3px; margin-bottom: 10px; }
+.distributionBlocks { display: flex; height: 55px; gap: 3px; margin-bottom: 10px; }
 .distributionBlocks > div { min-width: 9px; border-radius: 6px; background-image: repeating-linear-gradient(-45deg, transparent 0px, transparent 1px, #ffffff35 1px, #ffffff35 2px); }
 .legend { list-style: none; display: grid; gap: 5px; }
 .legend li { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-muted); }
@@ -89,7 +89,7 @@
   .metricDescription { font-size: 12px; max-width: none; }
   .visual, .chart svg { height: 170px; }
   .visual { margin-bottom: 10px; }
-  .distributionBlocks { height: 65px; }
+  .distributionBlocks { height: 41px; }
   .headActions { gap: 6px; }
   .addButton { font-size: 14px; }
 }

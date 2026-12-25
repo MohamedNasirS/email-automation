@@ -131,9 +131,15 @@ function resumeOutcome(application: WebsiteApplication): string {
 
 const CONTACT_SOURCES: Record<string, string> = {
   website: "typed on the website",
-  whatsapp: "their WhatsApp number",
+  whatsapp: "their WhatsApp",
   resume: "on their resume",
 };
+
+/** "Typed on the website, on their resume" */
+function contactSource(sources: string[]): string {
+  const text = sources.map((source) => CONTACT_SOURCES[source] ?? source).join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 /** The same number is written with and without a country code. */
 const lastDigits = (value?: string | null) => (value ?? "").replace(/\D/g, "").slice(-10);
@@ -179,7 +185,7 @@ function WebsiteApplications({ candidate, primaryPhone }: { candidate: Candidate
             {otherNumbers.map((contact) => (
               <Fact
                 key={contact.key}
-                label={contact.sources.map((source) => CONTACT_SOURCES[source] ?? source).join(", ")}
+                label={contactSource(contact.sources)}
                 value={contact.value}
               />
             ))}
