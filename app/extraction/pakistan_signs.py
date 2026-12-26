@@ -67,11 +67,14 @@ _INDIAN = re.compile(
     r"gopalganj|ranchi|jamshedpur|dhanbad|guwahati|siliguri|howrah|bhubaneswar|cuttack|surat|"
     r"vadodara|rajkot|nagpur|nashik|panaji|shimla|dehradun|srinagar|jammu|raipur|"
     # Hindi is left out: many Pakistanis in the Gulf list it.
-    r"tamil|malayalam|telugu|kannada|marathi|konkani|odia)\b"
+    r"tamil|malayalam|telugu|kannada|marathi|konkani|odia|"
+    r"cbse|icse|sslc|iti|pan\s+card)\b"
+    r"|\bi\.\s?t\.\s?i\b"
     # There is a Hyderabad in Pakistan too.
     r"|\bhyderabad\b(?!\W{0,3}(?:sindh|pakistan))"
     r"|(?<!\d)(?:\+|00)[ (]*91[\s\-().]*\d"              # +91 98765 43210
-    r"|(?<!\d)(?:0|91)?[6-9]\d{4}[ \-]?\d{5}(?!\d)",     # 98765 43210
+    r"|(?<!\d)(?:0|91)?[ \-]?[6-9](?:[ \-]?\d){9}(?!\d)"  # 98765 43210, 987 654 3210
+    r"|\b[A-Z]\d{7}\b",                                # an Indian passport: one letter, not two
     re.IGNORECASE,
 )
 

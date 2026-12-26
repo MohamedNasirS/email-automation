@@ -60,6 +60,9 @@ def test_one_sign_is_not_enough(text):
     "Nationality: Indian", "India", "Indian Army", "+91 98765 43210", "9876543210", "098765 43210",
     "919876543210", "Aadhaar: yes", "Chennai", "Tamil Nadu", "Kerala", "Ludhiana, Punjab",
     "Hyderabad, Telangana", "Hyderabad", "Languages: Malayalam, English",
+    "987 654 3210", "9876 543 210", "98 76 54 32 10", "+91-987-654-3210", "0 98765 43210",
+    "CBSE, 2008", "ICSE", "ITI Fitter", "I.T.I. Electrician", "SSLC", "PAN card",
+    "Passport No: M1234567",
 ])
 def test_anything_indian_keeps_the_candidate(indian):
     text = f"Ravi Kumar\n{indian}\nAddress: Karachi, Pakistan\n+92 300 1234567\nLahore"
