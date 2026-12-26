@@ -83,6 +83,8 @@ class Query(_Part):
     type: Annotated[QueryType, BeforeValidator(lambda v: v if v in QUERY_TYPES else "general")] = "general"
     message: LongText = None
     looking_for: Text = None
+    #: Staff had dealt with it on the website before it was sent here.
+    answered: Annotated[bool, BeforeValidator(lambda v: v is True)] = False
 
 
 class Employer(_Part):

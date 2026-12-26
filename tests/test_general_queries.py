@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 # At module scope: importing the routes opens a Mongo client, which conftest
 # refuses once its fixture is active.
 from app.api import routes  # noqa: F401
 from app.assignment.turns import take_turn
-from app.db.general_queries import record_query
+from app.db.general_queries import list_queries, record_query
 from app.db.users import pages_for
 from tests.website_world import SINGAPORE_DESK_EMAIL, World
 
@@ -80,6 +81,44 @@ def test_with_no_staff_the_query_waits_and_admins_are_told(world):
     assert created and query["assigned_staff_id"] is None
     assert world.alerts("boss") == [
         ("general_query_assigned", "New Visa query from Priya S. No staff account could take it, so it has no owner.")]
+
+
+# ---- sent long before they arrive ------------------------------------------ #
+def test_an_older_query_keeps_the_day_it_was_sent(world):
+    sent = datetime(2026, 3, 18, 20, 0, tzinfo=timezone.utc)
+    query, _ = ask(world, submitted_at=sent)
+    stored = world.database["general_queries"].find_one({"id": query["id"]})
+    assert stored["received_at"] == sent
+    assert stored["assigned_staff_id"] == "anitha" and stored["assigned_at"] > sent
+    # The day in India, where it was already the 19th.
+    assert world.alerts("anitha") == [("general_query_assigned", "Visa query from Priya S, sent on 19 Mar 2026.")]
+
+
+def test_an_older_query_goes_below_the_newer_ones(world):
+    ask(world, "app-new", name="New")
+    ask(world, "app-old", name="Old", submitted_at=datetime(2026, 3, 18, tzinfo=timezone.utc))
+    assert [query["name"] for query in list_queries()] == ["New", "Old"]
+
+
+@pytest.mark.parametrize("late", [timedelta(minutes=2), timedelta(hours=20)])
+def test_one_that_was_only_delayed_is_still_called_new(world, late):
+    sent = datetime.now(timezone.utc) - late
+    query, _ = ask(world, submitted_at=sent)
+    assert query["received_at"] == sent
+    assert world.alerts("anitha") == [("general_query_assigned", "New Visa query from Priya S.")]
+
+
+def test_a_visitors_clock_cannot_put_a_query_in_the_future(world):
+    before = datetime.now(timezone.utc)
+    query, _ = ask(world, submitted_at=before + timedelta(days=400))
+    assert before <= query["received_at"] <= datetime.now(timezone.utc)
+
+
+def test_one_already_answered_is_filed_closed_with_an_owner_and_no_alert(world):
+    query, _ = ask(world, answered=True, submitted_at=datetime(2026, 3, 18, tzinfo=timezone.utc))
+    assert (query["status"], query["assigned_staff_id"]) == ("closed", "anitha")
+    assert world.alerts("anitha") == []
+    assert [event["type"] for event in world.events] == ["general_queries_changed"]
 
 
 def test_a_repeat_returns_the_same_query_and_alerts_nobody_again(world):

@@ -7,12 +7,17 @@ own.
 
 One submission is one query. The website retries until it hears back, and a
 repeat of the same `idempotency_key` returns the query it already made.
+
+The website also sends questions asked before it was connected. `received_at` is
+therefore when the visitor sent it, never just when it got here: somebody who
+wrote in March must not read as somebody who wrote today.
 """
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from pymongo import ASCENDING, DESCENDING
 from pymongo.errors import DuplicateKeyError
@@ -38,6 +43,10 @@ TYPE_LABELS = {
     "job_seeker": "Job seeker",
     "visa": "Visa",
 }
+
+#: Later than this and the alert says when it was sent, not "New". The website
+#: retries for a day, so a query held up by an outage is still a new one.
+OLDER = timedelta(days=2)
 
 #: What a caller passes as `staff_id` to list queries nobody owns.
 UNASSIGNED = "unassigned"
@@ -71,10 +80,20 @@ def describe(query: Dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- #
 #  Arriving
 # --------------------------------------------------------------------------- #
+def _arrival(query: Dict[str, Any], now: datetime) -> str:
+    sent = query["received_at"]
+    if now - sent < OLDER:
+        return f"New {describe(query)}."
+    day = sent.astimezone(ZoneInfo("Asia/Kolkata"))
+    return f"{describe(query)}, sent on {day.day} {day:%b %Y}."
+
+
 def record_query(fields: Dict[str, Any], *, database, users: UserRepository) -> Tuple[Dict[str, Any], bool]:
     """Store one query with its owner and tell them. Returns `(query, created)`.
 
-    `created` is False for a repeat of a submission already stored.
+    `created` is False for a repeat of a submission already stored. One that was
+    `answered` before it got here is filed closed, and its owner is not alerted:
+    there is nothing for them to do.
     """
     queries = database[COLLECTION]
     key = fields["idempotency_key"]
@@ -83,20 +102,23 @@ def record_query(fields: Dict[str, Any], *, database, users: UserRepository) -> 
         return existing, False
 
     now = utcnow()
+    submitted_at = fields.get("submitted_at")
+    answered = fields.get("answered") is True
     owner = take_turn(QUEUE, users.list_assignable_staff(), database)
     query = {
         "id": f"QRY-{uuid.uuid4().hex[:8].upper()}",
         "source": "website",
-        "status": "new",
+        "status": "closed" if answered else "new",
         "type": fields.get("type") if fields.get("type") in QUERY_TYPES else "general",
         **{name: fields.get(name) or "" for name in _TEXT_FIELDS},
-        "submitted_at": fields.get("submitted_at"),
+        "submitted_at": submitted_at,
         "remarks": [],
         "assigned_staff_id": owner.id if owner else None,
         "assigned_staff_name": owner.name if owner else None,
         "assigned_at": now if owner else None,
         "idempotency_key": key,
-        "received_at": now,
+        # The date comes from the visitor's device, whose clock may run ahead.
+        "received_at": min(submitted_at, now) if submitted_at else now,
         "updated_at": now,
     }
     try:
@@ -107,7 +129,10 @@ def record_query(fields: Dict[str, Any], *, database, users: UserRepository) -> 
         if existing:
             return existing, False
         raise
-    announce(query, f"New {describe(query)}.", users=users)
+    if answered:
+        publish_change(query, users=users)
+    else:
+        announce(query, _arrival(query, now), users=users)
     return query, True
 
 

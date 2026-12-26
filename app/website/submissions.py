@@ -121,7 +121,7 @@ def _file(submission: Submission, upload, *, repository, users, database, first_
             **fields, "form": submission.form, "name": submission.name, "whatsapp": submission.whatsapp,
             "state": submission.state, "submitted_at": submission.submitted_at,
             "type": submission.query.type, "message": submission.query.message,
-            "looking_for": submission.query.looking_for,
+            "looking_for": submission.query.looking_for, "answered": submission.query.answered,
         }, database=database, users=users)
     else:
         record, _ = record_website_enquiry(

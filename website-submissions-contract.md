@@ -44,7 +44,8 @@ refused: messages and the roles needed to 10,000 characters, the rest to 200.
 
   "query": {
     "type": "general",             // general | employer_partnerships | job_seeker | visa
-    "message": "", "looking_for": ""
+    "message": "", "looking_for": "",
+    "answered": true               // only on one staff already resolved on the website
   },
 
   "employer": {
@@ -56,6 +57,10 @@ refused: messages and the roles needed to 10,000 characters, the rest to 200.
   "file_missing": false            // true: there was a resume, but the file is gone
 }
 ```
+
+A query's `submitted_at` is the date the CRM shows and sorts by, so questions
+asked before the two were connected arrive with their real age. One marked
+`answered` is given an owner and filed closed, without an alert.
 
 ## Answer
 

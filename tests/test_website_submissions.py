@@ -130,6 +130,19 @@ def test_a_question_becomes_a_general_query(world):
     assert stored["idempotency_key"] == "website/q-1" and stored["assigned_staff_id"] == "anitha"
 
 
+def test_an_older_question_already_answered_is_filed_closed(world):
+    asked = {"type": "visa", "message": "How long?", "answered": True}
+    post(world, query(submitted_at="2026-03-18T09:00:00Z", query=asked), file=None)
+    [stored] = world.database["general_queries"].find()
+    assert (stored["status"], stored["received_at"].date().isoformat()) == ("closed", "2026-03-18")
+
+
+@pytest.mark.parametrize("answered", ["yes", 1, None, {}])
+def test_only_a_plain_true_means_answered(world, answered):
+    post(world, query(query={"message": "How long?", "answered": answered}), file=None)
+    assert world.database["general_queries"].find_one()["status"] == "new"
+
+
 def test_an_employer_request_becomes_a_b2b_enquiry(world):
     body = post(world, employer(), file=None).json()
     [stored] = world.database["b2b_enquiries"].find()

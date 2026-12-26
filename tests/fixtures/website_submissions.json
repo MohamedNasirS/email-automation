@@ -91,6 +91,23 @@
     }
   },
   {
+    "case": "older contact page question that staff resolved on the website",
+    "id": "web-contact-2",
+    "application": {
+      "type": "contact", "status": "resolved", "createdAt": "2026-03-18T08:59:00.000Z", "crmState": "waiting",
+      "name": "Arun V", "email": "arun@example.com", "phone": "",
+      "inquiryType": "General Inquiry", "message": "Where is your office?"
+    },
+    "jobCountry": null,
+    "resumeFile": null,
+    "submission": {
+      "application_id": "web-contact-2", "kind": "query", "form": "contact", "submitted_at": "2026-03-18T08:59:00.000Z",
+      "name": "Arun V", "email": "arun@example.com", "phone": null, "whatsapp": null,
+      "city": null, "state": null, "country": null,
+      "query": { "type": "general", "message": "Where is your office?", "looking_for": null, "answered": true }
+    }
+  },
+  {
     "case": "employer request",
     "id": "web-employer-1",
     "application": {

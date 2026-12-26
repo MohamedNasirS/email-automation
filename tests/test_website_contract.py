@@ -28,7 +28,8 @@ def send(world, application_id):
 
 
 def test_every_case_is_covered_here():
-    assert set(CASES) == {"web-job-1", "web-seeker-1", "web-seeker-2", "web-consult-1", "web-contact-1", "web-employer-1"}
+    assert set(CASES) == {"web-job-1", "web-seeker-1", "web-seeker-2", "web-consult-1", "web-contact-1",
+                          "web-contact-2", "web-employer-1"}
 
 
 def test_a_job_application(world):
@@ -62,8 +63,16 @@ def test_a_question(world, application_id):
         assert (stored.get(field) or None) == sent[field], field
     for field in ("type", "message", "looking_for"):
         assert (stored.get(field) or None) == sent["query"][field], field
-    assert stored["assigned_staff_id"] == "anitha"
+    assert stored["assigned_staff_id"] == "anitha" and stored["status"] == "new"
     assert world.candidates() == []
+
+
+def test_an_older_question_resolved_on_the_website(world):
+    sent, _ = send(world, "web-contact-2")
+    [stored] = world.database["general_queries"].find()
+    assert (stored["name"], stored["message"]) == (sent["name"], sent["query"]["message"])
+    assert (stored["status"], stored["assigned_staff_id"]) == ("closed", "anitha")
+    assert stored["received_at"].isoformat() == "2026-03-18T08:59:00+00:00"
 
 
 def test_an_employer_request(world):
