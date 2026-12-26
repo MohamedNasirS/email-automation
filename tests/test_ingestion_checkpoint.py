@@ -465,3 +465,16 @@ def test_startup_verifies_ttl_created_with_zero_expiry(parts, monkeypatch):
     monkeypatch.setattr(checkpoints, "get_extraction_collection", lambda: database.extractions)
     checkpoints.ensure_ingestion_checkpoint_indexes()
     assert database.extractions.index_information()["intake_extraction_expiry"]["expireAfterSeconds"] == 0
+
+
+def test_the_installed_veris_library_takes_what_the_job_client_sends():
+    """Against the real library, not a stand-in. A rebuild on 2026-12-26 pulled
+    veriis 0.2.0, whose submit() has no `lang`: every resume failed before it
+    reached Veris, and the file got the blame."""
+    import inspect
+
+    from veriis import VerisOCR
+
+    client = VerisOCR(api_key="test", base_url="http://127.0.0.1:9")
+    inspect.signature(client.jobs.submit).bind(
+        "resume.pdf", mode="resume", lang="eng", idempotency_key="key")

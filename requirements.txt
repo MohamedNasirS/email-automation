@@ -18,7 +18,9 @@ pymongo>=4.8
 filetype>=1.2            # pure-python, no libmagic needed (Windows-friendly)
 
 # ---- Text extraction ----
-PyMuPDF>=1.24            # fitz: PDF text + render pages to images for OCR
+# Pinned: from 2.3 on, compacting the same PDF twice gives different bytes, so a
+# resume sent twice is read, and paid for, twice (test_repeated_compaction_...).
+PyMuPDF==2.2             # fitz: PDF text + render pages to images for OCR
 python-docx>=1.1         # .docx
 docx2txt>=0.8            # fallback .docx text
 
@@ -28,7 +30,9 @@ Pillow>=10.3
 # Local (Sauvola) thresholding in app/extraction/local_ocr.py: summed-area
 # tables, so a whole page costs two cumulative sums rather than a convolution.
 numpy>=1.26
-veriis>=0.1.2
+# Pinned: a clean rebuild on 2026-12-26 pulled 0.2.0, whose submit() has no
+# `lang`, and no resume could be read. Raise it together with app/extraction/jobs.py.
+veriis==0.1.2
 
 # ---- REST API (extension seam) ----
 # Pinned: an unpinned rebuild on 2026-12-04 pulled fastapi 0.165.1, whose
