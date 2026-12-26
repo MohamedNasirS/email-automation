@@ -6,11 +6,19 @@ from datetime import timedelta
 import pytest
 
 from app.core.exceptions import AIParseError, ForeignNationalityError
+from app.core.models import CandidateProfile
+from app.services.candidate_intake import _find_existing_person
 from app.website.candidates import TryLater, submit_candidate
 from app.website.payload import Submission
 from tests.website_world import NOW, SINGAPORE_DESK_EMAIL, Ocr, World, file_hash, job_application, pdf
 
 OCR_DOWN = AIParseError("service unavailable")
+OTHER_FILE = pdf(b"%PDF-1.4 a newer resume", "ravi-new.pdf")
+DETAILS = {
+    "experience_years": "6", "current_employer": "Acme", "linkedin": "linkedin.com/in/ravi",
+    "education": [{"degree": "ITI", "institution": "Govt ITI", "year": "2012"}],
+    "experience": [{"title": "Welder", "company": "Acme", "years": "2014-2020"}],
+}
 
 
 @pytest.fixture
@@ -41,16 +49,39 @@ def test_a_readable_resume_creates_an_assigned_candidate(world):
     assert candidate.resume.sha256 == file_hash() and candidate.cv_required
     assert world.files.saved[candidate.resume.storage_key]
     assert candidate.assigned_staff_id in {"anitha", "divya"}
-    assert world.alerts(candidate.assigned_staff_id) == [("candidate_assigned", "Ravi Kumar was allocated to you.")]
+    assert world.alerts(candidate.assigned_staff_id) == [("candidate_assigned", "RAVI K was allocated to you.")]
     assert world.whatsapp == [(candidate.id, candidate.assigned_staff_id)]
 
 
-def test_typed_details_win_and_the_resumes_are_kept(world):
+def test_the_profile_is_what_the_resume_says(world):
+    submit(world, Ocr(city="Madurai", country="India", job_title="Pipe Fitter", job_preference="Fitter",
+                      current_company="Gulf Steel", total_experience_years=9.0,
+                      education=[{"degree": "Diploma"}], work_experience=[{"designation": "Fitter"}]),
+           details=DETAILS)
+    [candidate] = world.candidates()
+    profile = candidate.profile
+    assert (profile.full_name, profile.email, profile.phone) == ("RAVI K", "old@example.com", "+91 90000 11111")
+    assert (candidate.email_key, candidate.phone_key) == ("old@example.com", "9000011111")
+    assert (profile.city, profile.country, profile.location) == ("Madurai", "India", None)
+    assert (profile.job_title, profile.job_preference) == ("Pipe Fitter", "Fitter")
+    assert (profile.current_company, profile.total_experience_years) == ("Gulf Steel", 9.0)
+    assert [e.degree for e in profile.education] == ["Diploma"]
+    assert [w.designation for w in profile.work_experience] == ["Fitter"]
+    assert profile.skills == ["Welding"]
+
+
+def test_what_they_typed_is_kept_with_the_application(world):
+    submit(world, details=DETAILS)
+    [application] = world.candidates()[0].website_applications
+    assert (application.name, application.email, application.phone, application.whatsapp) == (
+        "Ravi Kumar", "ravi@example.com", "+91 98765 43210", "+91 91234 56789")
+    assert (application.city, application.state, application.country) == ("Chennai", "Tamil Nadu", "India")
+    assert application.details == DETAILS
+
+
+def test_the_resumes_contacts_and_the_job_are_kept_with_the_application(world):
     submit(world)
     [candidate] = world.candidates()
-    assert (candidate.profile.full_name, candidate.profile.email, candidate.profile.phone) == (
-        "Ravi Kumar", "ravi@example.com", "+91 98765 43210")
-    assert candidate.profile.skills == ["Welding"]
     assert {c.key: c.sources for c in candidate.contacts} == {
         "9876543210": ["website"], "9123456789": ["whatsapp"], "9000011111": ["resume"]}
     [application] = candidate.website_applications
@@ -65,9 +96,31 @@ def test_the_same_number_for_phone_and_whatsapp_is_one_contact(world):
     assert [(c.key, c.sources) for c in candidate.contacts] == [("9876543210", ["website", "whatsapp"])]
 
 
-def test_an_unknown_name_comes_from_the_resume(world):
-    submit(world, form="jobseeker", name=None)
-    assert world.candidates()[0].profile.full_name == "RAVI K"
+@pytest.mark.parametrize("missing, expected", [
+    ({"full_name": None}, ("Ravi Kumar", "old@example.com", "+91 90000 11111")),
+    ({"email": None, "phone": None}, ("RAVI K", "ravi@example.com", "+91 98765 43210")),
+])
+def test_what_the_resume_leaves_out_comes_from_the_form(world, missing, expected):
+    submit(world, Ocr(**missing))
+    [candidate] = world.candidates()
+    profile = candidate.profile
+    assert (profile.full_name, profile.email, profile.phone) == expected
+    assert (candidate.status, profile.skills) == ("ingested", ["Welding"])
+    assert candidate.resume.sha256 == file_hash()
+    assert candidate.website_applications[0].resume_outcome == "read"
+
+
+def test_without_a_name_anywhere_a_recruiter_has_to_look(world):
+    submit(world, Ocr(full_name=None), form="jobseeker", name=None)
+    assert world.candidates()[0].status == "needs_review"
+
+
+def test_half_an_address_is_not_completed_from_the_form(world):
+    """Dubai on the resume and Chennai on the form is not "Dubai, Chennai"."""
+    submit(world, Ocr(location="Dubai", total_experience_years=9.0), details={"experience_years": "5 to 10"})
+    profile = world.candidates()[0].profile
+    assert (profile.location, profile.city, profile.country) == ("Dubai", None, None)
+    assert (profile.total_experience_years, profile.total_experience_band) == (9.0, None)
 
 
 def test_the_date_of_birth_stays_off_the_profile(world):
@@ -89,8 +142,7 @@ def test_a_foreign_national_is_refused_and_admins_are_told(world):
 @pytest.mark.parametrize("ocr, code", [
     (Ocr(is_resume=False), "not_a_resume"),
     (Ocr(confidence=0.01), "unclear"),
-    (Ocr(full_name=None), "no_name"),
-    (Ocr(email=None, phone=None), "no_contact"),
+    (Ocr(full_name=None, email=None, phone=None), "unclear"),
 ])
 def test_an_unusable_file_still_creates_the_candidate_for_review(world, ocr, code):
     assert submit(world, ocr)["status"] == "created"
@@ -127,11 +179,7 @@ def test_after_six_hours_without_ocr_the_candidate_is_created_anyway(world):
 
 @pytest.mark.parametrize("missing, outcome", [(False, "none"), (True, "missing")])
 def test_no_resume_creates_a_candidate_for_review(world, missing, outcome):
-    submit(world, upload=None, file_missing=missing, details={
-        "experience_years": "6", "current_employer": "Acme", "linkedin": "linkedin.com/in/ravi",
-        "education": [{"degree": "ITI", "institution": "Govt ITI", "year": "2012"}],
-        "experience": [{"title": "Welder", "company": "Acme", "years": "2014-2020"}],
-    })
+    submit(world, upload=None, file_missing=missing, details=DETAILS)
     [candidate] = world.candidates()
     profile = candidate.profile
     assert (candidate.status, profile.confidence) == ("needs_review", 0.0)
@@ -190,7 +238,7 @@ def test_an_edit_made_while_the_resume_was_read_is_kept(world):
     submit(world, RecruiterEditsMeanwhile(born="14/03/1990"))
     [candidate] = world.candidates()
     assert (candidate.profile.full_name, candidate.profile.current_company) == ("Ravi Kumar S", "Gulf Steel")
-    assert candidate.profile.phone == "+91 98765 43210"
+    assert candidate.profile.phone == "+91 90000 11111"  # blank before, so the resume's
     assert candidate.resume
 
 
@@ -234,6 +282,85 @@ def test_a_resume_arriving_later_ends_the_review(world):
     submit(world, application_id="app-2")
     [candidate] = world.candidates()
     assert (candidate.status, candidate.profile.confidence) == ("ingested", 0.9)
+
+
+def test_a_resume_arriving_later_replaces_what_was_typed(world):
+    submit(world, upload=None, application_id="app-1", details=DETAILS)
+    submit(world, Ocr(current_company="Gulf Steel", city="Madurai", education=[{"degree": "Diploma"}]),
+           application_id="app-2")
+    [candidate] = world.candidates()
+    profile = candidate.profile
+    assert (profile.full_name, profile.email, profile.phone) == ("RAVI K", "old@example.com", "+91 90000 11111")
+    assert (profile.current_company, profile.city) == ("Gulf Steel", "Madurai")
+    assert [e.degree for e in profile.education] == ["Diploma"]
+    assert profile.linkedin_url == "linkedin.com/in/ravi"  # the resume has none
+    assert candidate.website_applications[0].name == "Ravi Kumar"
+
+
+def test_a_recruiters_correction_outlives_a_later_resume(world):
+    submit(world, upload=None, application_id="app-1")
+    [candidate] = world.candidates()
+    candidate.profile.full_name = "Ravi Kumar Selvam"
+    world.repository.update_profile(candidate.id, candidate.profile)
+    submit(world, application_id="app-2")
+    [candidate] = world.candidates()
+    assert (candidate.profile.full_name, candidate.profile.email) == ("Ravi Kumar Selvam", "old@example.com")
+
+
+def test_a_recruiters_own_record_keeps_its_details(world):
+    """Equal to what was typed, but the recruiter entered it."""
+    world.known(resume=False)
+    submit(world)
+    [candidate] = world.candidates()
+    assert (candidate.profile.full_name, candidate.profile.email) == ("Ravi Kumar", "ravi@example.com")
+
+
+def test_an_address_somebody_else_has_is_not_taken_from_a_later_resume(world):
+    submit(world, upload=None, application_id="app-1")
+    world.known("other", name="Ravi K", email="old@example.com", phone="90909 09090")
+    submit(world, application_id="app-2")
+    mine = world.repository.find_by_website_application("app-2")
+    assert (mine.profile.full_name, mine.profile.email) == ("RAVI K", "ravi@example.com")
+    assert mine.website_applications[1].resume_email == "old@example.com"
+
+
+# The profile now holds the resume's name, email and phone, so what they typed
+# last time has to be recognised from the application.
+def test_applying_again_with_the_same_typed_email_is_the_same_person(world):
+    submit(world, application_id="app-1")
+    ocr = Ocr()
+    answer = submit(world, ocr, upload=OTHER_FILE, application_id="app-2", email="RAVI@example.com ", phone=None)
+    [candidate] = world.candidates()
+    assert (answer["status"], ocr.calls) == ("updated", 0)
+    assert len(candidate.website_applications) == 2
+
+
+def test_applying_again_with_the_same_typed_phone_and_name_is_the_same_person(world):
+    submit(world, application_id="app-1")
+    answer = submit(world, Ocr(full_name="R KUMAR", email="third@example.com", phone=None),
+                    upload=OTHER_FILE, application_id="app-2", email="new@example.com")
+    assert (answer["status"], len(world.candidates())) == ("updated", 1)
+
+
+def test_the_name_on_the_resume_counts_as_theirs(world):
+    world.known(name="Ravi K", email="first@example.com")
+    submit(world, Ocr(email=None), name="R. Kumar")
+    assert len(world.candidates()) == 1
+
+
+def test_an_email_only_the_resume_has_still_tells_two_people_apart(world):
+    world.known(name="Kumar Raja", email="kumar@example.com")
+    submit(world, email=None)
+    assert len(world.candidates()) == 2
+
+
+def test_a_whatsapp_message_from_the_typed_number_finds_the_applicant(world):
+    submit(world)
+    [candidate] = world.candidates()
+    found = _find_existing_person(world.repository, CandidateProfile(phone="+91 98765 43210"), "9876543210")
+    assert found and found.id == candidate.id
+    other_country = CandidateProfile(phone="+971 9876543210")
+    assert _find_existing_person(world.repository, other_country, "9876543210") is None
 
 
 def test_the_nationality_rule_applies_to_an_existing_candidates_first_resume(world):

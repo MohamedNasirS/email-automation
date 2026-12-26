@@ -9,6 +9,10 @@
 A phone match is overruled when both dates of birth are known and differ: two
 cousins called Ravi can share the family's phone. This applies to website
 applications only; email and WhatsApp intake keep their own rules.
+
+An applicant has two names, the typed one and the resume's, and so does a
+candidate who came from the website. Either counts, and so do the email and
+phone typed on an earlier application.
 """
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from app.config import settings
 from app.core.models import CandidateProfile, CandidateRecord
 from app.db.dedup import normalize_email, normalize_phone
-from app.db.repository import CandidateRepository, _international_phone
+from app.db.repository import CandidateRepository, _international_phone, phone_on_record
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -165,8 +169,13 @@ def known_birth_date(record: CandidateRecord, database) -> Optional[date]:
 def _different_numbers(phone: Optional[str], record: CandidateRecord) -> bool:
     """The last ten digits agree but the country codes do not."""
     mine = _international_phone(phone)
-    theirs = _international_phone(record.profile.phone_e164 or record.profile.phone)
+    theirs = _international_phone(phone_on_record(record, normalize_phone(phone)))
     return bool(mine and theirs and mine != theirs)
+
+
+def _named_alike(names: Iterable[Optional[str]], record: CandidateRecord) -> bool:
+    held = [record.profile.full_name, *(a.name for a in record.website_applications)]
+    return any(same_name(mine, theirs) for mine in names for theirs in held)
 
 
 def find_person(
@@ -176,6 +185,7 @@ def find_person(
     name: Optional[str],
     email: Optional[str],
     phone: Optional[str],
+    resume_name: Optional[str] = None,
     resume_hash: Optional[str] = None,
     birth_date: Optional[date] = None,
 ) -> Tuple[Optional[Match], List[str]]:
@@ -188,15 +198,15 @@ def find_person(
     if record:
         return Match(record, "file"), []
     email_key = normalize_email(email)
-    record = repository.find_by_email_key(email_key)
+    record = repository.find_by_email_key(email_key) or repository.find_by_website_email(email_key)
     if record:
         return Match(record, "email"), []
 
+    names = (name, resume_name)
     same: List[CandidateRecord] = []
     others: List[str] = []
     for record in repository.list_by_phone_key(normalize_phone(phone)):
-        named_alike = same_name(name, record.profile.full_name)
-        enough = named_alike or not email_key or not record.email_key
+        enough = _named_alike(names, record) or not email_key or not record.email_key
         if (
             enough
             and not _different_numbers(phone, record)
@@ -209,5 +219,5 @@ def find_person(
     if not same:
         return None, others
     # Oldest first already; a matching name is better evidence than a blank email.
-    best = next((r for r in same if same_name(name, r.profile.full_name)), same[0])
+    best = next((r for r in same if _named_alike(names, r)), same[0])
     return Match(best, "phone"), others

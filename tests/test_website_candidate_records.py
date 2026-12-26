@@ -100,6 +100,26 @@ def test_everyone_on_a_shared_phone_is_listed_oldest_first(repository):
     assert repository.list_by_phone_key(None) == []
 
 
+def test_typed_details_find_the_applicant_when_nobody_holds_them(repository):
+    """Email intake, WhatsApp and admin upload all ask through this one lookup."""
+    typed = application("app-1", email_key="typed@example.com", phone_key="9090909090")
+    repository.insert(person("applicant", "Ravi", "resume@example.com", "9876543210", website_applications=[typed]))
+    assert repository.find_by_email_or_phone("typed@example.com", None).id == "applicant"
+    assert repository.find_by_email_or_phone(None, "9090909090").id == "applicant"
+    assert repository.find_by_email_or_phone("nobody@example.com", "9111111111") is None
+    # Somebody whose own number it is comes first.
+    repository.insert(person("holder", "Meera", "m@example.com", "9090909090"), not_same_as=["applicant"])
+    assert repository.find_by_email_or_phone(None, "9090909090").id == "holder"
+
+
+def test_a_list_row_carries_what_was_typed_so_the_search_box_finds_it(repository):
+    typed = application("app-1", name="Ravi Kumar", email="t@example.com", phone="90909 09090", city="Chennai")
+    repository.insert(person("c1", "RAVI K", website_applications=[typed]))
+    [row] = repository.list_summaries()
+    assert row["website_applications"] == [
+        {"application_id": "app-1", "name": "Ravi Kumar", "email": "t@example.com", "phone": "90909 09090"}]
+
+
 def test_insert_merges_on_phone_by_default(repository):
     repository.insert(person("old", phone="9876543210", age_days=5))
     assert repository.insert(person("new", "Someone Else", "s@example.com", "9876543210")) == "old"

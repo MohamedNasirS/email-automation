@@ -1,9 +1,10 @@
 """A job application from the website becomes a candidate.
 
 Either a new one, or another application on the record of somebody already on
-file (`people.find_person`). What the applicant typed always counts: it wins
-over the resume, and when the resume is no use it is enough by itself, with the
-record marked for review.
+file (`people.find_person`). The profile is what the resume says. What the
+applicant typed is kept with the application, answers whatever the resume leaves
+out, and when the resume is no use it is enough by itself, with the record
+marked for review.
 
 Every step can be repeated. The website retries until it hears back, and a retry
 after a crash halfway finds what the first attempt made and finishes it.
@@ -56,6 +57,18 @@ REVIEW_BELOW = 0.55
 
 #: The same ceiling the profile screen puts on attachments.
 MAX_ATTACHMENTS = 40
+
+#: One question each. The form answers all of it or none: Dubai from the resume
+#: and Chennai from the form would be an address nobody has.
+_ANSWERED_TOGETHER = (
+    ("location", "city", "country"),
+    ("total_experience_years", "total_experience_band"),
+)
+
+_BLANK = (None, "", [])
+
+#: About the reading of a resume, not about the person.
+_NOT_ANSWERS = ("is_resume", "confidence", "raw_ocr", "additional_info")
 
 
 class TryLater(Exception):
@@ -138,16 +151,16 @@ def submit_candidate(
 # --------------------------------------------------------------------------- #
 def _match_with_resume(repository, database, typed, resume_hash, read: ResumeRead):
     """Compare again now that the resume is read: typed details, then its own."""
-    name = typed["name"] or read.profile.full_name
+    found = read.profile
+    known = {"name": typed["name"], "resume_name": found.full_name, "birth_date": read.birth_date}
     match, others = find_person(
-        repository, database, name=name, email=typed["email"], phone=typed["phone"],
-        resume_hash=resume_hash, birth_date=read.birth_date,
+        repository, database, email=typed["email"] or found.email, phone=typed["phone"],
+        resume_hash=resume_hash, **known,
     )
     if match:
         return match, others
     match, more = find_person(
-        repository, database, name=name, email=read.profile.email or typed["email"],
-        phone=read.profile.phone, birth_date=read.birth_date,
+        repository, database, email=found.email or typed["email"], phone=found.phone, **known,
     )
     return match, list(dict.fromkeys([*others, *more]))
 
@@ -181,7 +194,11 @@ def _application(payload, read, now, destination, *, had_file: bool) -> WebsiteA
         application_id=payload.application_id, form=payload.form or "job",
         submitted_at=payload.submitted_at, received_at=now,
         job_id=payload.job.id, job_title=payload.job.title, job_country=destination,
-        name=payload.name, email=payload.email, phone=payload.phone, resume_email=resume_email,
+        name=payload.name, email=payload.email, phone=payload.phone, whatsapp=payload.whatsapp,
+        city=payload.city, state=payload.state, country=payload.country,
+        details={k: v for k, v in payload.details.model_dump(exclude_none=True).items() if v},
+        email_key=normalize_email(payload.email), phone_key=normalize_phone(payload.phone),
+        resume_email=resume_email,
         date_of_birth=read.birth_date.isoformat() if read and read.birth_date else None,
         resume_filename=payload.resume_name, resume_outcome=outcome,
     )
@@ -237,21 +254,63 @@ def _fill_blanks(profile: CandidateProfile, extra: CandidateProfile, *, only=Non
     """`profile`, with whatever it does not say taken from `extra`."""
     filled = profile.model_copy(deep=True)
     for name in only or CandidateProfile.model_fields:
-        if name in ("is_resume", "confidence", "raw_ocr", "additional_info"):
+        if name in _NOT_ANSWERS:
             continue
-        if getattr(filled, name) in (None, "", []) and getattr(extra, name) not in (None, "", []):
+        if getattr(filled, name) in _BLANK and getattr(extra, name) not in _BLANK:
             setattr(filled, name, getattr(extra, name))
     return filled
+
+
+def _fill_from_form(profile: CandidateProfile, typed: CandidateProfile) -> CandidateProfile:
+    """`profile`, with the questions it leaves open answered from the form."""
+    answers = typed.model_copy()
+    for question in _ANSWERED_TOGETHER:
+        if any(getattr(profile, name) not in _BLANK for name in question):
+            for name in question:
+                setattr(answers, name, None)
+    return _fill_blanks(profile, answers)
+
+
+def _typed_before(application: WebsiteApplication) -> CandidateProfile:
+    return _typed_profile(Submission(
+        application_id=application.application_id, kind="candidate",
+        name=application.name, email=application.email, phone=application.phone,
+        city=application.city, state=application.state, country=application.country,
+        job={"title": application.job_title}, details=application.details,
+    ))
+
+
+def _with_first_resume(record: CandidateRecord, found: CandidateProfile, repository) -> CandidateProfile:
+    """The profile of somebody already here, now that there is a resume to read.
+
+    A recruiter's entries stay. On a record the website made, whatever is still
+    exactly as typed on the form was never a recruiter's, so the resume's answer
+    replaces it.
+    """
+    holder = repository.find_by_email_key(normalize_email(found.email))
+    if holder and holder.id != record.id:
+        found = found.model_copy(update={"email": None})  # one address, one candidate
+
+    profile, typed = record.profile.model_copy(deep=True), []
+    if record.source == "website":
+        typed = [_typed_before(application) for application in record.website_applications]
+    for name in CandidateProfile.model_fields:
+        value = getattr(profile, name)
+        if name not in _NOT_ANSWERS and value not in _BLANK and any(value == getattr(t, name) for t in typed):
+            setattr(profile, name, [] if isinstance(value, list) else None)
+    profile = _fill_blanks(profile, found)
+    for answers in typed:
+        profile = _fill_from_form(profile, answers)
+    profile.is_resume = True
+    profile.confidence = max(profile.confidence, found.confidence)
+    return profile
 
 
 def _new_profile(payload: Submission, read: Optional[ResumeRead], destination: Optional[str]) -> CandidateProfile:
     typed = _typed_profile(payload)
     profile = typed
     if read and read.profile:
-        profile = _fill_blanks(read.profile, typed)
-        for name in ("full_name", "email", "phone", "job_title", "job_preference"):
-            if getattr(typed, name):
-                setattr(profile, name, getattr(typed, name))
+        profile = _fill_from_form(read.profile, typed)
     profile.destination_country = destination
     profile.destination_countries = [destination] if destination else []
     return profile
@@ -305,7 +364,7 @@ def _create(key, application, payload, upload, read, repository, others, destina
             email_key=normalize_email(profile.email), phone_key=normalize_phone(profile.phone),
             contacts=_contacts(payload, read, now), website_applications=[application],
             idempotency_key=key, cv_required=resume is not None,
-            status="needs_review" if profile.confidence < REVIEW_BELOW else "ingested",
+            status="needs_review" if profile.confidence < REVIEW_BELOW or not profile.full_name else "ingested",
             ingested_at=now, processed_at=now, created_at=now, updated_at=now,
         )
         stored_id = repository.insert(record, not_same_as=others)
@@ -327,16 +386,14 @@ def _add_to(record: CandidateRecord, application, payload, upload, read, reposit
     """File the application under a candidate who is already here."""
     # Reading a resume takes minutes, and a recruiter may have edited them since.
     record = repository.get(record.id) or record
-    typed = _typed_profile(payload)
-    # Blank ways to reach them are filled; what a recruiter already has is not touched.
-    profile = _fill_blanks(record.profile, typed, only=("full_name", "email", "phone"))
+    profile = record.profile
     kept_as_resume = False
     if upload and read and not record.resume and read.outcome in ("read", "unavailable"):
         kept_as_resume = _give_resume(record, upload, read, repository)
         if kept_as_resume and read.profile:
-            profile = _fill_blanks(profile, read.profile)
-            profile.is_resume = True
-            profile.confidence = max(profile.confidence, read.profile.confidence)
+            profile = _with_first_resume(record, read.profile, repository)
+    # Blank ways to reach them are filled; what a recruiter already has is not touched.
+    profile = _fill_blanks(profile, _typed_profile(payload), only=("full_name", "email", "phone"))
     if profile != record.profile:
         repository.update_profile(record.id, profile)
     if kept_as_resume and record.status == "needs_review" and profile.confidence >= REVIEW_BELOW:

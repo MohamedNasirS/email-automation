@@ -29,6 +29,7 @@ from app.core.models import (
     WebsiteApplication,
 )
 from app.db import whatsapp_compat
+from app.db.dedup import normalize_phone
 from app.db.mongo import get_candidates_collection, get_db
 from app.logging_config import get_logger
 
@@ -100,6 +101,17 @@ def _international_phone(value: Optional[str]) -> Optional[str]:
     return None
 
 
+def phone_on_record(record: CandidateRecord, phone_key: Optional[str]) -> Optional[str]:
+    """The number of theirs that `phone_key` found, as it was written.
+
+    Usually the profile's. A website applicant may have typed another number
+    than the one on their resume, and be found by that.
+    """
+    own = record.profile.phone_e164 or record.profile.phone
+    typed = (application.phone for application in record.website_applications)
+    return next((n for n in (own, *typed) if phone_key and normalize_phone(n) == phone_key), own)
+
+
 # --------------------------------------------------------------------------- #
 #  Listing projections
 # --------------------------------------------------------------------------- #
@@ -136,6 +148,12 @@ LIST_PROJECTION = {
     # list row, and together they were a fifth of every page.
     "profile.current_designation": 1,
     "profile.current_company": 1,
+    # The search box finds a website applicant by what they typed as well as by
+    # what their resume says.
+    "website_applications.application_id": 1,
+    "website_applications.name": 1,
+    "website_applications.email": 1,
+    "website_applications.phone": 1,
     # The job a WhatsApp candidate picked. A fresher has no designation, so
     # without these the Role column has nothing to show for them.
     "profile.job_title": 1,
@@ -431,10 +449,24 @@ class CandidateRepository:
         if not ors:
             return None
         doc = self._coll.find_one({"$or": ors}, sort=[("created_at", ASCENDING)])
+        if doc is None:
+            # A website applicant's keys come from their resume. What they typed
+            # on the form is theirs too, unless somebody holds it outright.
+            typed = [{f"website_applications.{key}": value} for part in ors for key, value in part.items()]
+            doc = self._coll.find_one({"$or": typed}, sort=[("created_at", ASCENDING)])
+        return CandidateRecord.from_mongo(doc) if doc else None
+
+    def find_by_website_email(self, email_key: Optional[str]) -> Optional[CandidateRecord]:
+        """Whoever typed this address on the website, oldest first."""
+        if not email_key:
+            return None
+        doc = self._coll.find_one(
+            {"website_applications.email_key": email_key}, sort=[("created_at", ASCENDING)]
+        )
         return CandidateRecord.from_mongo(doc) if doc else None
 
     def list_by_phone_key(self, phone_key: Optional[str], limit: int = 50) -> List[CandidateRecord]:
-        """Everyone on this number, oldest first.
+        """Everyone on this number, or who typed it on the website, oldest first.
 
         `find_by_email_or_phone` returns one person. A shared family or agent
         phone has several, and deciding which of them an applicant is means
@@ -442,7 +474,9 @@ class CandidateRepository:
         """
         if not phone_key:
             return []
-        cursor = self._coll.find({"phone_key": phone_key}).sort("created_at", ASCENDING).limit(limit)
+        cursor = self._coll.find(
+            {"$or": [{"phone_key": phone_key}, {"website_applications.phone_key": phone_key}]}
+        ).sort("created_at", ASCENDING).limit(limit)
         return [CandidateRecord.from_mongo(doc) for doc in cursor]
 
     def find_by_website_application(self, application_id: Optional[str]) -> Optional[CandidateRecord]:
@@ -615,7 +649,7 @@ class CandidateRepository:
         # records provide full international numbers, keep different country
         # codes separate even when their final ten digits match.
         incoming = _international_phone(record.profile.phone_e164 or record.profile.phone)
-        stored = _international_phone(existing.profile.phone_e164 or existing.profile.phone)
+        stored = _international_phone(phone_on_record(existing, record.phone_key))
         if incoming and stored and incoming != stored:
             return None
         return existing

@@ -144,20 +144,53 @@ function contactSource(sources: string[]): string {
 /** The same number is written with and without a country code. */
 const lastDigits = (value?: string | null) => (value ?? "").replace(/\D/g, "").slice(-10);
 
+const joined = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(", ");
+
+/** What the applicant typed on the form, as label and value. */
+function typedDetails(application: WebsiteApplication): [string, string | null | undefined][] {
+  const details = application.details ?? {};
+  return [
+    ["Name", application.name],
+    ["Email", application.email],
+    ["Phone", application.phone],
+    ["WhatsApp", application.whatsapp],
+    ["City", application.city],
+    ["State", application.state],
+    ["Country", application.country],
+    ["Years of experience", details.experience_years],
+    ["Current employer", details.current_employer],
+    ["LinkedIn", details.linkedin],
+    ...(details.education ?? []).map(
+      (e): [string, string] => ["Education", joined([e.degree, e.institution, e.year])],
+    ),
+    ...(details.experience ?? []).map(
+      (e): [string, string] => ["Work experience", joined([e.title, e.company, e.years])],
+    ),
+  ];
+}
+
 /**
- * Every job they applied for on the website, newest first.
+ * Every job they applied for on the website, newest first, with what they typed.
  *
- * People apply again, sometimes from another number or with another address on
- * the resume, and it all lands on this one profile. This is where a recruiter
- * sees that, so the extra numbers and addresses are shown here too.
+ * The profile above is what the resume says. The form can differ: a new number,
+ * another address, a fuller name. A recruiter compares the two here.
  */
-function WebsiteApplications({ candidate, primaryPhone }: { candidate: CandidateRecord; primaryPhone: string }) {
+function WebsiteApplications({
+  candidate,
+  primaryPhone,
+  primaryEmail,
+}: {
+  candidate: CandidateRecord;
+  primaryPhone: string;
+  primaryEmail: string;
+}) {
   const applications = [...(candidate.website_applications ?? [])].reverse();
   if (applications.length === 0) return null;
 
-  const otherNumbers = (candidate.contacts ?? []).filter(
-    (contact) => lastDigits(contact.value) !== lastDigits(primaryPhone),
-  );
+  const shown = new Set([primaryPhone, ...applications.flatMap((a) => [a.phone, a.whatsapp])].map(lastDigits));
+  const otherNumbers = (candidate.contacts ?? []).filter((contact) => !shown.has(lastDigits(contact.value)));
+  const onProfile = (email?: string | null) =>
+    (email ?? "").trim().toLowerCase() === primaryEmail.trim().toLowerCase();
 
   return (
     <section className="cprof-card">
@@ -165,15 +198,29 @@ function WebsiteApplications({ candidate, primaryPhone }: { candidate: Candidate
       <div className="cprof-qa">
         {applications.map((application) => {
           const sent = application.submitted_at || application.received_at;
-          const job = [application.job_title, application.job_country].filter(Boolean).join(", ");
+          const job = joined([application.job_title, application.job_country]);
+          const typed = typedDetails(application).filter(([, value]) => !isBlankValue(value));
           return (
             <div key={application.application_id} className="cprof-qa-row">
               <p className="cprof-qa-answer cprof-web-job">{job || "No particular job"}</p>
               <div className="cprof-facts">
                 <Fact label="Sent" value={sent ? formatDateFull(new Date(sent)) : null} />
                 <Fact label="Resume" value={resumeOutcome(application)} />
-                <Fact label="Email on the resume" value={application.resume_email} />
+                <Fact
+                  label="Email on the resume"
+                  value={onProfile(application.resume_email) ? null : application.resume_email}
+                />
               </div>
+              {typed.length > 0 && (
+                <>
+                  <p className="cprof-subhead">Details entered on the website</p>
+                  <div className="cprof-facts">
+                    {typed.map(([label, value], index) => (
+                      <Fact key={`${label}-${index}`} label={label} value={value} />
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           );
         })}
@@ -1042,7 +1089,7 @@ export default function CandidateProfileScreen({
           </div>
         </section>
 
-        <WebsiteApplications candidate={candidate} primaryPhone={view.phone} />
+        <WebsiteApplications candidate={candidate} primaryPhone={view.phone} primaryEmail={view.email} />
 
         {documents && <div id={sectionId("documents")}>{documents}</div>}
 

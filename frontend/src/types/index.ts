@@ -346,6 +346,22 @@ export interface WebsiteApplication {
   job_id?: string | null;
   job_title?: string | null;
   job_country?: string | null;
+  /** What they typed on the form. The profile holds what the resume says. */
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  whatsapp?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  /** Asked by the longer form only. */
+  details?: {
+    experience_years?: string | null;
+    current_employer?: string | null;
+    linkedin?: string | null;
+    education?: { degree?: string | null; institution?: string | null; year?: string | null }[];
+    experience?: { title?: string | null; company?: string | null; years?: string | null }[];
+  } | null;
   /** An address found on the resume that is not the one they typed. */
   resume_email?: string | null;
   resume_filename?: string | null;

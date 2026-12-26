@@ -69,6 +69,13 @@ def test_a_good_resume_is_read_and_curated():
     assert read.extracted.method == "veris_resume_api"
 
 
+@pytest.mark.parametrize("missing", [{"full_name": None}, {"email": None, "phone": None}])
+def test_a_resume_without_a_name_or_contact_is_still_read(missing):
+    """They typed those on the website. The rest of the resume still counts."""
+    read = read_resume(PDF, parser=Parser(**missing))
+    assert (read.outcome, read.profile.skills) == ("read", ["Welding"])
+
+
 def test_a_foreign_national_is_refused():
     read = read_resume(PDF, parser=Parser(error=ForeignNationalityError("nationality: Nepal")))
     assert (read.outcome, read.code) == ("refused", "foreign_nationality")
@@ -78,8 +85,7 @@ def test_a_foreign_national_is_refused():
 @pytest.mark.parametrize("parser, code", [
     (Parser(is_resume=False), "not_a_resume"),
     (Parser(confidence=0.01), "unclear"),
-    (Parser(full_name=None), "no_name"),
-    (Parser(email=None, phone=None), "no_contact"),
+    (Parser(full_name=None, email=None, phone=None), "unclear"),
     (Parser(additional_info={"extraction_source": "heuristic_fallback"}), "unclear"),
     (Parser(error=UnsupportedFileTypeError("doc")), "unreadable_file"),
     (Parser(error=TextExtractionError("empty")), "unreadable_file"),

@@ -723,10 +723,20 @@ class WebsiteApplication(BaseModel):
     job_id: Optional[str] = None
     job_title: Optional[str] = None
     job_country: Optional[str] = None
-    #: As typed on the form.
+    #: As typed on the form. The profile holds what the resume says instead.
     name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = None
+    #: The longer form's answers, as `app.website.payload.Details`.
+    details: Dict[str, Any] = Field(default_factory=dict)
+    #: The typed email and phone, normalised, so that somebody who types them
+    #: again is recognised although their profile holds the resume's.
+    email_key: Optional[str] = None
+    phone_key: Optional[str] = None
     #: A different address printed on the resume. Contacts hold phone numbers only.
     resume_email: Optional[str] = None
     #: ISO date read off the resume. Kept here and not on the profile, because

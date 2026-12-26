@@ -43,7 +43,7 @@ from app.core.models import (
     utcnow,
 )
 from app.db.dedup import normalize_passport, normalize_phone
-from app.db.repository import CandidateRepository
+from app.db.repository import CandidateRepository, phone_on_record
 from app.logging_config import get_logger
 from app.policy.cv_policy import get_policy
 
@@ -670,7 +670,7 @@ def _find_existing_person(
         return None
 
     incoming_e164 = _e164(profile.phone_e164 or profile.phone)
-    stored_e164 = _e164(candidate.profile.phone_e164 or candidate.profile.phone)
+    stored_e164 = _e164(phone_on_record(candidate, phone_key))
 
     if incoming_e164 and stored_e164 and incoming_e164 != stored_e164:
         log.info(

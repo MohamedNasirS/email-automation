@@ -458,6 +458,7 @@ export default function CandidatesView({
         (profile.skills ?? []).join(" "),
         getContact(c),
         getEmail(c),
+        ...(c.website_applications ?? []).flatMap((a) => [a.name, a.email, a.phone]),
         c.source_email?.to_addr ?? "",
         getReference(c),
       ]

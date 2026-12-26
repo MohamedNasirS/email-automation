@@ -37,8 +37,9 @@ def test_a_job_application(world):
     [application] = candidate.website_applications
     assert (answer["kind"], answer["reference"]) == ("candidate", candidate.candidate_code)
     assert candidate.source == "website"
-    assert candidate.profile.full_name == "Ravi Kumar"
-    assert candidate.profile.email == "ravi@example.com"
+    assert (candidate.profile.full_name, candidate.profile.email) == ("RAVI K", "old@example.com")
+    for field in ("name", "email", "phone", "whatsapp", "city", "state", "country"):
+        assert getattr(application, field) == sent.get(field)
     assert (application.form, application.job_id, application.job_title, application.job_country) == (
         "job", "ORD-173-8837", "Pipe Welder", "Qatar")
     assert application.submitted_at.isoformat() == "2026-12-26T08:59:00+00:00"

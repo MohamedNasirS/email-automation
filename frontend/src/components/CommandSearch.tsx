@@ -87,7 +87,12 @@ function CommandDialog({
       detail,
       icon: UserRound,
       destination: candidate.id,
-      searchText: [title, detail, ...(profile.skills ?? [])].join(" ").toLocaleLowerCase(),
+      searchText: [
+        title,
+        detail,
+        ...(profile.skills ?? []),
+        ...(candidate.website_applications ?? []).flatMap((a) => [a.name, a.email, a.phone]),
+      ].join(" ").toLocaleLowerCase(),
     };
   }) : [], [candidates, canSearchCandidates]);
   const matches = (text: string) => terms.every((term) => text.toLocaleLowerCase().includes(term));

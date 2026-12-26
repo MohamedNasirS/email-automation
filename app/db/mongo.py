@@ -417,6 +417,13 @@ def ensure_indexes() -> None:
         "website_application_idx",
         sparse=True,
     )
+    # "Did somebody type this address or number on the website before?"
+    ensure_index(
+        coll, [("website_applications.email_key", ASCENDING)], "website_email_idx", sparse=True
+    )
+    ensure_index(
+        coll, [("website_applications.phone_key", ASCENDING)], "website_phone_idx", sparse=True
+    )
     # Idempotency: don't reprocess the same Gmail message.
     ensure_index(coll, [("source_email.message_id", ASCENDING)], "source_msg_idx")
     # Idempotency for API submissions, and the only thing that actually makes

@@ -5,7 +5,8 @@ who can press the button again. Here the difference decides what happens next:
 
     read         use it
     unusable     the file is the problem, so create the candidate from what they
-                 typed and let a recruiter look
+                 typed and let a recruiter look. A resume that only lacks a name
+                 or a contact is read: they typed those.
     refused      read, and declined under the nationality rule
     unavailable  the service is the problem, so try again later
 """
@@ -116,8 +117,6 @@ def read_resume(upload: UploadedDocument, *, parser=None) -> ResumeRead:
 
     birth_date = applicant_birth_date(parsed)
     profile = _curated_profile(parsed)
-    if not profile.full_name:
-        return _unusable("no_name", "No name was found in the resume.")
-    if not profile.email and not profile.phone:
-        return _unusable("no_contact", "No email address or phone number was found in the resume.")
+    if not (profile.full_name or profile.email or profile.phone):
+        return _unusable("unclear", "OCR found no usable details in the file.")
     return ResumeRead("read", profile=profile, extracted=extracted, birth_date=birth_date)

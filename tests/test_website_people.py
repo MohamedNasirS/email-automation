@@ -144,6 +144,32 @@ def test_same_last_ten_digits_in_two_countries_is_not_the_same_phone(repository,
     assert look(repository, database, phone="+91 9876543210") == (None, ["old"])
 
 
+# ---- what they typed on an earlier application ---------------------------- #
+def typed(**extra):
+    details = {"name": "Ravi Kumar", "email": "typed@example.com", "phone": "+91 90909 09090", **extra}
+    return WebsiteApplication(
+        application_id="a", email_key=normalize_email(details["email"]),
+        phone_key=normalize_phone(details["phone"]), **details)
+
+
+def test_the_email_typed_before_is_the_same_person(repository, database):
+    known(repository, website_applications=[typed()])
+    assert look(repository, database, name="Other", email="Typed@example.com", phone=None)[0] == ("old", "email")
+
+
+def test_the_phone_typed_before_with_either_name_is_the_same_person(repository, database):
+    known(repository, name="R KUMAR", website_applications=[typed()])
+    assert look(repository, database, name="ravi kumar", phone="9090909090")[0] == ("old", "phone")
+    assert look(repository, database, name="r kumar", phone="9090909090")[0] == ("old", "phone")
+    assert look(repository, database, name="Someone", resume_name="R. Kumar", phone="9090909090")[0] == ("old", "phone")
+    assert look(repository, database, name="Someone", phone="9090909090") == (None, ["old"])
+
+
+def test_the_phone_typed_before_in_another_country_is_not_the_same_phone(repository, database):
+    known(repository, website_applications=[typed()])
+    assert look(repository, database, phone="+971 9090909090") == (None, ["old"])
+
+
 def test_nothing_to_compare_finds_nobody(repository, database):
     known(repository)
     assert look(repository, database, name=None, email=None, phone=None) == (None, [])
