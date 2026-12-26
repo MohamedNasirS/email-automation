@@ -658,6 +658,17 @@ class CandidateContact(BaseModel):
         return contact
 
 
+class NationalityCheck(BaseModel):
+    """A WhatsApp candidate who looks foreign, for staff to look at.
+
+    By email and on the website this resume is refused. The bot is in the middle
+    of a conversation, so here the candidate is kept and marked instead.
+    """
+
+    country: str
+    reasons: List[str] = Field(default_factory=list)
+
+
 class IdentityReview(BaseModel):
     """Two records that look like one person, left for a human to settle.
 
@@ -810,6 +821,7 @@ class CandidateRecord(BaseModel):
     #: Set when this record's passport number is also on another record.
     #: Nothing is merged and nothing is deleted; a human decides.
     identity_review: Optional[IdentityReview] = None
+    nationality_check: Optional[NationalityCheck] = None
     # None, never "".
     #
     # `resume_hash` carries a unique sparse index (`app/db/mongo.py`), and

@@ -89,6 +89,7 @@ from app.policy.cv_policy import (
 from app.services.candidate_intake import IntakeError, intake_whatsapp_candidate
 from app.services.whatsapp_reply_policy import reply_policy as whatsapp_reply_policy
 from app.services.identity_intake import file_documents as file_identity_documents
+from app.services.nationality_check import update_nationality_check
 from app.services.resume_store import ResumeRejected, store_attachment, store_resume
 from app.mapping_pipeline import (
     MappingError,
@@ -5135,6 +5136,8 @@ def create_whatsapp_candidate(
                 "detail": "this resume is already on another candidate",
             },
         )
+
+    update_nationality_check(repository, result.candidate_id)
 
     key_parts = payload.idempotency_key.split("/")
     set_source_bot = getattr(repository, "set_source_bot", None)

@@ -63,6 +63,10 @@ Birthplace, addresses and phones only corroborate it, regardless of their sum.
 Unrecognised field text remains undetermined, including damaged OCR and labels
 from neighbouring fields.
 
+Pakistan is the one exception. A resume that is plainly from there and has
+nothing Indian on it is refused although it states no nationality; see
+`pakistan_signs`.
+
 Every signal scores *a country*, not "foreign". That matters: a CV listing a
 Dubai employer and an Indian home town scores both, and a verdict needs to beat
 the runner-up by `margin` before it is a verdict at all. Contradiction produces
@@ -77,6 +81,7 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from app.config import settings
 from app.extraction import passport_nationality as pn
+from app.extraction.pakistan_signs import pakistan_signs
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -556,6 +561,15 @@ def detect_resume_nationality(
     _dialling(text, scores, evidence)
 
     result.scores = scores
+
+    # Only when neither a passport nor the resume itself has answered.
+    if not identity_countries and settings.resume_refuse_pakistan_signs:
+        signs = pakistan_signs(text)
+        if signs:
+            result.verdict, result.country_code, result.confidence = FOREIGN, "PAK", 0.7
+            result.evidence = signs
+            return result
+
     if not scores:
         return result
 
@@ -672,6 +686,7 @@ def evidence_from_service(result: Mapping[str, Any], page_text: str = "") -> str
     * ``personal_info.nationality`` — the service's own structured reading of
       the field, which said "Pakistani" outright on the CV that got in;
     * ``personal_info.place_of_birth`` and ``passport_details.place_of_issue``;
+    * ``contact.address``, which the page itself often prints without a label;
     * the de-columnised page text, in which the label, the colon and the value
       are back on one line.
 
@@ -694,6 +709,12 @@ def evidence_from_service(result: Mapping[str, Any], page_text: str = "") -> str
         value = passport.get("place_of_issue")
         if isinstance(value, str) and value.strip():
             lines.append(f"Place of Issue : {value.strip()}")
+
+    contact = result.get("contact")
+    if isinstance(contact, Mapping):
+        value = contact.get("address")
+        if isinstance(value, str) and value.strip():
+            lines.append(f"Address : {' '.join(value.split())}")
 
     if page_text:
         lines.append(page_text)

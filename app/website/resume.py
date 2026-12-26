@@ -28,6 +28,7 @@ from app.core.exceptions import (
 )
 from app.core.models import CandidateProfile, ExtractedDocument
 from app.extraction.jobs import OCRJobError
+from app.extraction.resume_nationality import refuse_foreign_candidate
 from app.extraction.text_extractor import doc_to_docx
 from app.logging_config import get_logger
 from app.services.candidate_upload_intake import UploadedDocument, _curated_profile
@@ -97,6 +98,10 @@ def read_resume(upload: UploadedDocument, *, parser=None) -> ResumeRead:
     try:
         readable = _for_ocr(upload)
         parsed, extracted = (parser or ResumeParser()).parse_file(readable.data, readable.filename)
+        # `parse_file` raises on what it knew before OCR. What OCR then found is
+        # only carried on the result.
+        if parsed.is_resume:
+            refuse_foreign_candidate(readable.filename, extracted)
     except ForeignNationalityError as exc:
         return ResumeRead("refused", "foreign_nationality", str(exc))
     except Exception as exc:  # noqa: BLE001 - sorted into the two answers above

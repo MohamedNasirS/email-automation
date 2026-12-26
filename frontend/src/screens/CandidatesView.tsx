@@ -281,6 +281,8 @@ const STATUS_TONE: Record<StatusKey, string> = {
 function getStatus(candidate: CandidateRecord): { key: StatusKey; label: string; tone: string } {
   if (candidate.status === "verified")
     return { key: "verified", label: "Verified", tone: STATUS_TONE.verified };
+  if (candidate.nationality_check)
+    return { key: "review", label: "Check nationality", tone: STATUS_TONE.review };
   if ((candidate.profile?.confidence ?? 1) < REVIEW_CONFIDENCE)
     return { key: "review", label: "Needs review", tone: STATUS_TONE.review };
   return { key: "active", label: "Ready to review", tone: STATUS_TONE.active };

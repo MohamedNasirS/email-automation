@@ -162,6 +162,9 @@ class Settings(BaseSettings):
     # employer and a home town in Kerala — is undetermined rather than a coin
     # flip. Undetermined is accepted.
     resume_nationality_margin: float = 1.5
+    # Refuse a resume that is plainly from Pakistan and has nothing Indian on it,
+    # even though it states no nationality. See `app/extraction/pakistan_signs.py`.
+    resume_refuse_pakistan_signs: bool = True
 
     # ---- Legacy Email Provider Choice ----
     # "smtp_imap" | "gmail"

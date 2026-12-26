@@ -997,6 +997,16 @@ export default function CandidateProfileScreen({
         </div>
       )}
 
+      {candidate.nationality_check && !isVerified && (
+        <div className="cscreen-error">
+          Check nationality — this candidate may be from {candidate.nationality_check.country}
+          {candidate.nationality_check.reasons?.length
+            ? ` (${candidate.nationality_check.reasons.join("; ")})`
+            : ""}
+          . Verifying the profile clears this.
+        </div>
+      )}
+
       <header className="cprof-hero">
         <span className="cprof-monogram" aria-hidden="true">
           {initialsOf(view.full_name)}

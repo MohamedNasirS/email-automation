@@ -21,6 +21,7 @@ from app.core.models import AgentSubmission, CandidateProfile, CandidateRecord, 
 from app.db import identity_records
 from app.db.dedup import normalize_email, normalize_passport, normalize_phone, sha256_hex
 from app.extraction import ocr_gateway
+from app.extraction.resume_nationality import refuse_foreign_candidate
 from app.logging_config import get_logger
 from app.services import identity_files
 from app.services.resume_store import ResumeRejected, store_resume, validate_resume
@@ -386,6 +387,10 @@ def intake_uploaded_candidate(
             parsed, extracted_resume = (parser or ResumeParser()).parse_file(
                 resume.data, resume.filename
             )
+            # `parse_file` raises on what it knew before OCR. What OCR then found
+            # is only carried on the result.
+            if parsed.is_resume:
+                refuse_foreign_candidate(resume.filename, extracted_resume)
         except ForeignNationalityError as exc:
             # A deliberate refusal, not a failed read. It has to be caught above the
             # generic handler below or it is reported as "VeriIS could not read the

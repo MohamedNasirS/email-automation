@@ -35,6 +35,7 @@ export interface Delta {
 export const isVerified = (c: CandidateRecord) => c.status === "verified";
 
 export const needsReview = (c: CandidateRecord) =>
+  Boolean(c.nationality_check) ||
   (c.profile?.confidence ?? 1) < REVIEW_CONFIDENCE_THRESHOLD;
 
 function dayKey(date: Date): string {

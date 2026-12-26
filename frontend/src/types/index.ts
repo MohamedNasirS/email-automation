@@ -391,6 +391,8 @@ export interface CandidateRecord {
    * missing rather than treating it as unknown.
    */
   source?: "email" | "whatsapp" | "manual" | "upload" | "agent" | "website";
+  /** Set on a WhatsApp candidate who looks foreign: staff should check. */
+  nationality_check?: { country: string; reasons?: string[] } | null;
   /** Every application this person sent through the website, oldest first. */
   website_applications?: WebsiteApplication[];
   contacts?: CandidateContact[];

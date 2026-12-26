@@ -25,6 +25,7 @@ from app.core.models import (
     CandidateContact,
     CandidateProfile,
     CandidateRecord,
+    NationalityCheck,
     StoredResume,
     WebsiteApplication,
 )
@@ -148,6 +149,7 @@ LIST_PROJECTION = {
     # list row, and together they were a fifth of every page.
     "profile.current_designation": 1,
     "profile.current_company": 1,
+    "nationality_check": 1,
     # The search box finds a website applicant by what they typed as well as by
     # what their resume says.
     "website_applications.application_id": 1,
@@ -1023,6 +1025,14 @@ class CandidateRepository:
         updates["updated_at"] = utcnow()
         self._coll.update_one(_id_filter(candidate_id), {"$set": updates})
         log.info("Refreshed WhatsApp profile fields on candidate %s", candidate_id)
+
+    def set_nationality_check(self, candidate_id: str, check: Optional[NationalityCheck]) -> None:
+        """Mark a candidate for a nationality check, or take the mark off."""
+        change = (
+            {"$set": {"nationality_check": check.model_dump(mode="python")}}
+            if check else {"$unset": {"nationality_check": ""}}
+        )
+        self._coll.update_one(_id_filter(candidate_id), change)
 
     def set_source_bot(self, candidate_id: str, *, number: str = "", phone_number_id: str = "") -> None:
         """Record which receiving WhatsApp business line produced the candidate."""

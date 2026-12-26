@@ -478,8 +478,9 @@ def test_country_in_an_unrelated_field_is_not_a_stated_nationality(field):
 
 
 def test_birthplace_address_and_phone_cannot_prove_foreign_citizenship():
+    # Pakistan is the one exception: see `tests/test_pakistan_resumes.py`.
     verdict = rn.detect_resume_nationality(
-        "Place of Birth: Lahore\nAddress: Karachi\nMobile: +92 300 1234567\n"
+        "Place of Birth: Kathmandu\nAddress: Kathmandu\nMobile: +977 9812345678\n"
     )
 
     assert verdict.verdict == rn.UNDETERMINED
