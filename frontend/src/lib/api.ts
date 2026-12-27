@@ -13,6 +13,7 @@ export const API_BASE =
     ? "http://127.0.0.1:8000"
     : "");
 
+import { createDirectory, type DirectoryChanges, type DirectorySnapshot, type PartialListener } from "@/lib/candidateDirectory";
 import type {
   WorkExperience,
   Education,
@@ -335,84 +336,20 @@ export function listCandidates(limit = 200, skip = 0, withTotal = true, scope: "
   });
 }
 
-const CANDIDATE_PAGE_SIZE = 200;
-/** Pages requested at once after the first. Enough to hide the round trips. */
-const CANDIDATE_PAGE_CONCURRENCY = 4;
-
 /**
- * The complete candidate directory, assembled from the API's bounded pages.
- *
- * The API intentionally caps one response at 200 rows. The CRM's overview,
- * filters, and client-side pagination all describe the whole pool, so every
- * row has to be loaded. The first page carries the total; the rest are then
- * fetched a few at a time in parallel rather than one after another, which
- * turned a directory of a few thousand into a long chain of round trips.
+ * The complete candidate directory: everything on the first call, then only
+ * what changed. See `createDirectory`.
  */
-async function loadAllCandidates(): Promise<CandidateListResponse> {
-  const first = await listCandidates(CANDIDATE_PAGE_SIZE, 0, true, "all");
-  const items: CandidateRecord[] = [...(first.items ?? [])];
-  if (items.length < CANDIDATE_PAGE_SIZE) {
-    return { total: items.length, count: items.length, items };
-  }
+const candidateDirectory = createDirectory({
+  session: getToken,
+  page: (limit, skip, withTotal) => listCandidates(limit, skip, withTotal, "all"),
+  changes: (since) =>
+    request<DirectoryChanges>(`/candidates/changes?since=${encodeURIComponent(since)}`, { cache: "no-store" }),
+});
 
-  const skips: number[] = [];
-  for (let skip = CANDIDATE_PAGE_SIZE; skip < (first.total ?? 0); skip += CANDIDATE_PAGE_SIZE) {
-    skips.push(skip);
-  }
-  const pages: CandidateRecord[][] = new Array(skips.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < skips.length) {
-      const index = next++;
-      const page = await listCandidates(CANDIDATE_PAGE_SIZE, skips[index], false, "all");
-      pages[index] = page.items ?? [];
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(CANDIDATE_PAGE_CONCURRENCY, skips.length) }, worker),
-  );
-
-  // Records added while the pages were in flight shift later pages by a row or
-  // two, so the same candidate can appear twice. Keep the first sighting.
-  const seen = new Set(items.map((row) => row.id));
-  for (const rows of pages) {
-    for (const row of rows) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      items.push(row);
-    }
-  }
-  return { total: items.length, count: items.length, items };
-}
-
-let candidateLoad: Promise<CandidateListResponse> | null = null;
-let candidateReload: Promise<CandidateListResponse> | null = null;
-
-/**
- * Load the whole directory, sharing work between callers.
- *
- * An assignment, an ingestion, a first view and the background timer can all
- * ask for a reload within the same second, and each used to start its own full
- * download. Now a request made while a load is running waits for exactly one
- * follow-up load, shared by everyone who asked, so nothing that changed during
- * the first load is missed and the directory is never fetched more than twice.
- */
-export function listAllCandidates(): Promise<CandidateListResponse> {
-  if (!candidateLoad) {
-    candidateLoad = loadAllCandidates().finally(() => {
-      candidateLoad = null;
-    });
-    return candidateLoad;
-  }
-  if (!candidateReload) {
-    candidateReload = candidateLoad
-      .catch(() => undefined)
-      .then(() => {
-        candidateReload = null;
-        return listAllCandidates();
-      });
-  }
-  return candidateReload;
+/** `onPartial` hears the newest rows while a first load fetches the rest. */
+export function listAllCandidates(onPartial?: PartialListener): Promise<DirectorySnapshot> {
+  return candidateDirectory.load(onPartial);
 }
 
 /** Shared profile reads require the Job Orders page grant on the server. */
@@ -2025,10 +1962,16 @@ export function listJobOrdersAPI(): Promise<{ items: JobOrderRecord[] }> {
  * member's assigned review queue remains private, while a user granted Job
  * Orders may consider candidates owned by any reviewer.
  */
-export function listJobOrderCandidatesAPI(): Promise<CandidateListResponse> {
-  return request<CandidateListResponse>("/job-orders/candidate-pool?limit=2000", {
-    cache: "no-store",
-  });
+const jobOrderPool = createDirectory({
+  session: getToken,
+  page: (limit, skip) =>
+    request<CandidateListResponse>(`/job-orders/candidate-pool?limit=${limit}&skip=${skip}`, { cache: "no-store" }),
+  changes: (since) =>
+    request<DirectoryChanges>(`/job-orders/candidate-pool/changes?since=${encodeURIComponent(since)}`, { cache: "no-store" }),
+});
+
+export function listJobOrderCandidatesAPI(): Promise<DirectorySnapshot> {
+  return jobOrderPool.load();
 }
 
 export function createJobOrderAPI(

@@ -969,6 +969,8 @@ export interface CandidateListResponse {
   total: number;
   count: number;
   items: CandidateRecord[];
+  /** On the first page of a whole list: where to ask for changes from. */
+  cursor?: string | null;
 }
 
 export interface PollAttachmentResult {

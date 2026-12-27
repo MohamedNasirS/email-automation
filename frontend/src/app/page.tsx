@@ -38,6 +38,7 @@ import Toast, { type ToastState, type ToastType } from "@/components/Toast";
 import { useModalFocus } from "@/components/ui/useModalFocus";
 import type { LogEntry } from "@/components/dashboard/ActivityLog";
 import { candidateNameOf } from "@/lib/format";
+import { appendUnseen, type DirectorySnapshot } from "@/lib/candidateDirectory";
 import { summariseProfileChange } from "@/lib/candidateProfile";
 import { useRealtime, type RealtimeEvent } from "@/lib/realtime";
 import {
@@ -69,6 +70,7 @@ import {
   logout as clearSession,
   deleteCandidateAPI,
   listAllCandidates,
+  listCandidates,
   listTasksAPI,
   markCandidateViewed,
   runPollCycle,
@@ -135,6 +137,9 @@ interface CandidateExtractionState {
 const InboxScreen = dynamic(() => import("@/screens/InboxScreen"), { ssr: false });
 
 const BACKGROUND_REFRESH_MS = 45000;
+
+/** One array, so a screen given "nothing yet" is not handed a new nothing each render. */
+const NO_CANDIDATES: CandidateRecord[] = [];
 
 const CANDIDATE_SCREEN_META: Record<
   CandidateScreen["mode"],
@@ -209,6 +214,12 @@ export default function Home() {
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [candidateDataLoaded, setCandidateDataLoaded] = useState(false);
   const [candidateLoading, setCandidateLoading] = useState(true);
+  // The first load arrives newest first. Until the rest of it is here, this is
+  // how many there will be, and only a screen that says so may show the rows.
+  const [candidatePartialTotal, setCandidatePartialTotal] = useState<number | null>(null);
+  // A staff member's own queue, which is read on its own ahead of the rest.
+  const [ownCandidatesLoaded, setOwnCandidatesLoaded] = useState(false);
+  const candidatesCompleteRef = useRef(false);
   const [candidateLoadError, setCandidateLoadError] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -397,14 +408,28 @@ export default function Home() {
 
   const dismissToast = useCallback(() => setToast(null), []);
 
+  /** The newest rows, while a first load is still fetching the others. */
+  const showPartialCandidates = useCallback((data: DirectorySnapshot) => {
+    // A complete list is never swapped for part of one.
+    if (candidatesCompleteRef.current) return;
+    setCandidates((current) => appendUnseen(data.items, current));
+    setCandidatePartialTotal(data.total);
+  }, []);
+
+  const showAllCandidates = useCallback((data: DirectorySnapshot) => {
+    candidatesCompleteRef.current = true;
+    lastRefreshRef.current = Date.now();
+    setCandidates(data.items);
+    setCandidateDataLoaded(true);
+    setCandidatePartialTotal(null);
+    setCandidateLoadError(null);
+  }, []);
+
   const refreshCandidates = useCallback(async () => {
     try {
-      const data = await listAllCandidates();
-      lastRefreshRef.current = Date.now();
-      setCandidates(data.items ?? []);
-      setCandidateDataLoaded(true);
-      setCandidateLoadError(null);
-      return data.items ?? [];
+      const data = await listAllCandidates(showPartialCandidates);
+      showAllCandidates(data);
+      return data.items;
     } catch (err) {
       setCandidateLoadError("Check your connection and try again. Your stored candidate records have not been changed.");
       log(err instanceof Error ? err.message : "Failed to fetch candidates from DB.", "error");
@@ -414,7 +439,7 @@ export default function Home() {
     } finally {
       setCandidateLoading(false);
     }
-  }, [log]);
+  }, [log, showAllCandidates, showPartialCandidates]);
 
   // ---- session ---------------------------------------------------------- //
   useEffect(() => {
@@ -454,6 +479,9 @@ export default function Home() {
     clearSession();
     setUser(null);
     setCandidates([]);
+    candidatesCompleteRef.current = false;
+    setCandidatePartialTotal(null);
+    setOwnCandidatesLoaded(false);
     setCandidateDataLoaded(false);
     setCandidateLoading(true);
     setCandidateLoadError(null);
@@ -474,14 +502,26 @@ export default function Home() {
     if (!user || !canReadCandidates) return;
     let active = true;
 
-    listAllCandidates().then(
+    // A review queue is sorted by who has waited longest, so the newest rows
+    // alone would show the wrong work. It is short: read it whole, first.
+    if (user.role === "staff" && !candidatesCompleteRef.current) {
+      const limit = 1000;
+      listCandidates(limit, 0, false).then(
+        (own) => {
+          if (!active || candidatesCompleteRef.current || own.items.length === limit) return;
+          setCandidates((current) => appendUnseen(current, own.items));
+          setOwnCandidatesLoaded(true);
+        },
+        // The whole directory is on its way and carries the same rows.
+        () => undefined,
+      );
+    }
+
+    listAllCandidates((data) => active && showPartialCandidates(data)).then(
       (data) => {
         if (!active) return;
-        lastRefreshRef.current = Date.now();
-        setCandidates(data.items ?? []);
-        setCandidateDataLoaded(true);
+        showAllCandidates(data);
         setCandidateLoading(false);
-        setCandidateLoadError(null);
         // The connect banner is a once-per-session statement. A remount — a
         // dev fast-refresh, a re-run of this effect — was appending a second
         // identical pair, so the trace opened with the same two lines twice.
@@ -515,7 +555,7 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, [canReadCandidates, user]);
+  }, [canReadCandidates, showAllCandidates, showPartialCandidates, user]);
 
   /**
    * The backstop refresh: slow, and only when someone is actually looking.
@@ -604,7 +644,12 @@ export default function Home() {
     };
   }, [user, canReallocate]);
   const usesCandidateData = canReadCandidates && ["overview", "candidates", "assigned-candidates", "staff"].includes(currentTab);
-  const candidateDataBlocked = usesCandidateData && !candidateDataLoaded;
+  // Only two screens can be useful before the whole list is here. Everything
+  // else counts across it, and part of a count is a wrong number.
+  const candidateDataReady = candidateDataLoaded
+    || (currentTab === "candidates" && candidatePartialTotal !== null)
+    || (currentTab === "assigned-candidates" && user?.role === "staff" && ownCandidatesLoaded);
+  const candidateDataBlocked = usesCandidateData && !candidateDataReady;
 
   /**
    * Whether this session gets a navigation rail.
@@ -1594,6 +1639,7 @@ export default function Home() {
                 {currentTab === "candidates" && (
                   <CandidatesView
                     candidates={candidates}
+                    loadingTotal={candidateDataLoaded ? null : candidatePartialTotal}
                     canReallocate={canReallocate}
                     onAddCandidate={handleAddCandidate}
                     onOpenCandidate={handleOpenCandidate}
@@ -1688,7 +1734,7 @@ export default function Home() {
             {currentTab === "job-orders" && (
               <div hidden={Boolean(screen)}>
                 <JobOrders
-                  candidates={candidates}
+                  candidates={candidateDataLoaded ? candidates : NO_CANDIDATES}
                   refreshKey={detailNonce}
                   onActivity={announceActivity}
                   onOpenCandidate={(candidate) => handleOpenCandidate(candidate, "job-orders")}

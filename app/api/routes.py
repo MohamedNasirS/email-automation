@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
 import os
 import re
 import threading
@@ -33,6 +34,7 @@ from fastapi import (
     Query,
     UploadFile,
 )
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -76,6 +78,7 @@ from app.assignment.balancer import (
     redistribute_from_staff,
     rehome_orphans,
 )
+from app.db.directory_feed import DirectoryFeed
 from app.db.mongo import ensure_indexes
 from app.db.notifications import NotificationRepository
 from app.db.repository import CandidateRepository, evaluation_log_entry
@@ -147,6 +150,10 @@ app.add_middleware(
     # it every download is saved under the caller's fallback name — so a
     # passport cut out of a bundle arrives as "resume.pdf".
     expose_headers=["Content-Disposition"],
+    # The CRM is served from another address than this API, so a browser asks
+    # permission before each new URL it reads. That is a whole round trip per
+    # request; two hours is the longest Chrome will remember the answer.
+    max_age=7200,
 )
 # The candidate directory is the largest thing the CRM reads, and it is
 # repetitive JSON: compressed, it crosses the network several times smaller.
@@ -323,6 +330,74 @@ def _logout_of_mailboxes() -> None:
 
 def repo() -> CandidateRepository:
     return CandidateRepository()
+
+
+def _json_rows(payload: dict) -> Response:
+    """A long list, serialised here rather than by FastAPI.
+
+    Returned as a dict, a page of rows is walked field by field in Python on
+    the event loop, holding up every other request while it runs. This writes
+    the same JSON several times faster, on this request's own thread.
+    """
+    return Response(
+        content=json.dumps(
+            payload, default=jsonable_encoder, ensure_ascii=False,
+            allow_nan=False, separators=(",", ":"),
+        ),
+        media_type="application/json",
+    )
+
+
+# On a stored candidate, but read by nothing in the directory. The first job is
+# the exception: the list falls back to its designation, so that alone is kept.
+_UNLISTED_FIELDS = (
+    "resume_hash", "processed_at", "auto_reply_sent",
+    "employers", "registeredAt", "firstContactAt",
+)
+
+
+def _directory_row(row: dict) -> dict:
+    """A list row without the parts no list shows: about a third of the download."""
+    row = {key: value for key, value in row.items() if key not in _UNLISTED_FIELDS}
+    profile = row.get("profile")
+    if isinstance(profile, dict):
+        profile = {key: value for key, value in profile.items() if key != "phone_numbers"}
+        jobs = profile.get("work_experience")
+        if isinstance(jobs, list):
+            profile["work_experience"] = [
+                {"designation": job.get("designation")} for job in jobs[:1] if isinstance(job, dict)
+            ]
+        row["profile"] = profile
+    return row
+
+
+def _candidate_pool_query() -> dict:
+    return {"placement_locked": {"$ne": True}}
+
+
+def _candidate_pool_rows(limit: int, skip: int) -> list[dict]:
+    # The matcher scores on skills, languages, the summary and the work history,
+    # which an ordinary list row no longer carries.
+    from app.db.repository import MATCH_PROJECTION
+
+    return repo().list_summaries(
+        limit=limit, skip=skip, staff_id=None,
+        query=_candidate_pool_query(), projection=MATCH_PROJECTION,
+    )
+
+
+# A limit of 0 is Mongo's "no limit": both feeds compare the whole list.
+_directory_feed = DirectoryFeed(
+    lambda: [_directory_row(row) for row in repo().list_summaries(limit=0)]
+)
+_pool_feed = DirectoryFeed(lambda: _candidate_pool_rows(limit=0, skip=0))
+
+
+def _changes_response(feed: DirectoryFeed, since: str) -> Response:
+    changes = feed.changes(since)
+    if changes is None:
+        return _json_rows({"reset": True})
+    return _json_rows({"reset": False, **changes._asdict()})
 
 
 # --------------------------------------------------------------------------- #
@@ -555,7 +630,7 @@ def health() -> dict:
 
 @app.get("/candidates")
 def list_candidates(
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=1000),
     skip: int = Query(0, ge=0),
     view: str = Query(
         "list",
@@ -572,7 +647,7 @@ def list_candidates(
         "mine", description="Owner's queue by default; 'all' browses every profile.",
     ),
     user: dict = Depends(require_page("candidates")),
-) -> dict:
+) -> Response:
     """A page of candidates, projected in the database and scoped to the caller.
 
     Never the whole document. The OCR payload alone — stored twice per record,
@@ -583,12 +658,19 @@ def list_candidates(
 
     Staff can browse every profile with `scope=all`, while the default keeps
     their allocated review queue. Reading never changes a candidate's owner.
+
+    The first page of the whole directory carries a `cursor` for
+    `GET /candidates/changes`, taken before the page is read so that nothing
+    written in between is missed.
     """
     repository = repo()
     staff_id = _staff_scope(user) if scope == "mine" else None
+    cursor = _directory_feed.cursor() if scope == "all" and skip == 0 and view == "list" else None
     items = repository.list_summaries(
         limit=limit, skip=skip, minimal=view == "minimal", staff_id=staff_id
     )
+    if view == "list":
+        items = [_directory_row(row) for row in items]
 
     # A first page that came back short *is* the whole collection, so counting it
     # again is a second round trip to Atlas for an answer already in hand — and
@@ -601,11 +683,24 @@ def list_candidates(
     else:
         total = None
 
-    return {
+    return _json_rows({
         "total": total,
         "count": len(items),
         "items": items,
-    }
+        "cursor": cursor,
+    })
+
+
+@app.get("/candidates/changes")
+def list_candidate_changes(
+    since: str = Query(max_length=64),
+    _user: dict = Depends(require_page("candidates")),
+) -> Response:
+    """What moved in the whole directory after `since`: changed rows and removed ids.
+
+    `reset: true` means the caller has to download the list again.
+    """
+    return _changes_response(_directory_feed, since)
 
 
 @app.get("/candidates/{candidate_id}")
@@ -2197,26 +2292,37 @@ def list_job_order_candidate_pool(
     limit: int = Query(default=2000, ge=1, le=2000),
     skip: int = Query(default=0, ge=0),
     _user: dict = Depends(require_page("job-orders")),
-) -> dict:
+) -> Response:
     """Candidates available for requisitions, regardless of current owner.
 
     A staff member's assigned review queue remains scoped to their allocation.
     Job Orders is a separately granted collaboration surface: someone filling
     a requisition must be able to shortlist a suitable candidate even when a
     different staff member currently owns that candidate's review.
-    """
-    repository = repo()
-    # The matcher scores on skills, languages, the summary and the work history,
-    # which an ordinary list row no longer carries.
-    from app.db.repository import MATCH_PROJECTION
 
-    items = repository.list_summaries(
-        limit=limit, skip=skip, staff_id=None,
-        query={"placement_locked": {"$ne": True}},
-        projection=MATCH_PROJECTION,
+    A page at a time: `total` counts everybody available, so a caller knows
+    when there is more to read. The first page carries a `cursor` for
+    `GET /job-orders/candidate-pool/changes`.
+    """
+    cursor = _pool_feed.cursor() if skip == 0 else None
+    items = _candidate_pool_rows(limit, skip)
+    total = (
+        len(items) if skip == 0 and len(items) < limit
+        else repo().count(_candidate_pool_query())
     )
-    total = len(items) if skip == 0 and len(items) < limit else repository.count()
-    return {"total": total, "count": len(items), "items": items}
+    return _json_rows({"total": total, "count": len(items), "items": items, "cursor": cursor})
+
+
+@app.get("/job-orders/candidate-pool/changes")
+def list_job_order_candidate_pool_changes(
+    since: str = Query(max_length=64),
+    _user: dict = Depends(require_page("job-orders")),
+) -> Response:
+    """The pool's version of `GET /candidates/changes`.
+
+    A candidate locked to a placement leaves the pool, and is reported as removed.
+    """
+    return _changes_response(_pool_feed, since)
 
 
 def _assignable_staff() -> list[dict]:

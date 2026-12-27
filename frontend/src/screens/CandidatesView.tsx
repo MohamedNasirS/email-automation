@@ -54,6 +54,8 @@ const FILTER_ICONS: Record<TalentFilter, LucideIcon> = {
 };
 
 interface CandidatesViewProps {
+  /** How many there will be, while only the first of them have arrived. */
+  loadingTotal?: number | null;
   candidates: CandidateRecord[];
   assignedOnly?: boolean;
   /** Restrict Assigned Candidates to the signed-in account, not any owner. */
@@ -348,6 +350,7 @@ const COLUMNS: { key: string; label: string; sort?: SortKey; align?: "num" }[] =
  */
 export default function CandidatesView({
   candidates: allCandidates,
+  loadingTotal = null,
   assignedOnly = false,
   assignedToUserId,
   canReallocate = false,
@@ -747,9 +750,13 @@ export default function CandidatesView({
                   <Icon size={16} strokeWidth={2} />
                 </span>
               </span>
-              <span className="ds-stat-value">{formatInt(filterCounts[id])}</span>
+              <span className="ds-stat-value">
+                {loadingTotal === null ? formatInt(filterCounts[id]) : id === "all" ? formatInt(loadingTotal) : "…"}
+              </span>
               <span className="ds-stat-foot">
-                {trend === null ? (
+                {loadingTotal !== null ? (
+                  <em className="ds-stat-quiet">{id === "all" ? "On file" : "Counting…"}</em>
+                ) : trend === null ? (
                   <em className="ds-stat-quiet">No arrivals this month</em>
                 ) : (
                   <>
@@ -770,8 +777,10 @@ export default function CandidatesView({
         <div className="ds-panel-head is-split">
           <div>
             <h2 className="ds-panel-title">{activeLabel}</h2>
-            <p className="ds-panel-sub">
-              {formatInt(sorted.length)} matching of {formatInt(candidates.length)} on file
+            <p className="ds-panel-sub" role="status" aria-live="polite">
+              {loadingTotal === null
+                ? `${formatInt(sorted.length)} matching of ${formatInt(candidates.length)} on file`
+                : `${formatInt(allCandidates.length)} of ${formatInt(loadingTotal)} loaded, newest first. Loading the rest…`}
             </p>
           </div>
 
@@ -877,7 +886,13 @@ export default function CandidatesView({
           )}
         </div>
 
-        {sorted.length === 0 ? (
+        {sorted.length === 0 && loadingTotal !== null ? (
+          <div className="ds-empty-state">
+            <UsersRound size={30} />
+            <h3>Still loading older candidates</h3>
+            <p>Nothing among the newest ones matches. The rest will appear here in a moment.</p>
+          </div>
+        ) : sorted.length === 0 ? (
           <div className="ds-empty-state">
             <UsersRound size={30} />
             <h3>{query ? "Nothing matches that search" : assignedOnly && filter === "all" ? "No candidates assigned to you" : EMPTY_COPY[filter].title}</h3>
