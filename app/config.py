@@ -325,6 +325,10 @@ class Settings(BaseSettings):
     demo_accounts_enabled: bool = False
     demo_admin_email: str = "adira@gmail.com"
     demo_admin_password: str = ""
+    # A reusable phone sign-in to made-up data, for Google Play's reviewers
+    # (app/mobile_demo.py). Empty: off. At least 24 characters, or it is ignored.
+    # Unlike the demo accounts above it is safe on a live server: it reaches no real data.
+    mobile_demo_code: str = ""
     # How long a profile may sit allocated-but-unresolved before the sweep calls
     # it a breach, measured from `assigned_at` (falling back to `ingested_at`)
     # until it is opened or judged.

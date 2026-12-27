@@ -24,3 +24,5 @@ venv/
 
 # Scratch/temporary files
 scratch/
+# The demo sign-in QR holds the code (scripts/make_demo_qr.py).
+demo-signin-qr.png

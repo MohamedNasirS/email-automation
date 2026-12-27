@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from pymongo import ASCENDING, ReturnDocument
 
 from app import mobile_calls as mobile
+from app import mobile_demo
 from app.api.routes import current_user
 from app.db.mongo import ensure_index
 from app.logging_config import get_logger
@@ -126,6 +127,8 @@ def claim_pairing(payload: PairingClaim) -> dict:
     code = payload.code.strip()
     if code.startswith(QR_PREFIX):
         code = code[len(QR_PREFIX):]
+    if mobile_demo.is_demo_code(code):
+        return mobile_demo.sign_in(payload.device_id)
     now = mobile._now()
     # One atomic step, so two phones scanning the same QR can't both get in.
     doc = _pairings().find_one_and_update(

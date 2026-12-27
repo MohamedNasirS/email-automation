@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app import mobile_calls as mobile
+from app import mobile_demo
 from app.api.routes import (
     CALLBACK_DELAY_HOURS,
     CALLBACK_OVERDUE_HOURS,
@@ -217,7 +218,7 @@ def _candidate_page(scope: dict, after: str, limit: int) -> tuple[list[dict], Op
 def my_candidates(
     limit: int = Query(default=500, ge=1, le=2000),
     after: Optional[str] = Query(default=None, max_length=200),
-    ctx: dict = Depends(mobile.current_device),
+    ctx: dict = Depends(mobile.phone_session),
 ) -> dict:
     """The candidates the device user sees in the CRM.
 
@@ -229,6 +230,8 @@ def my_candidates(
     Without `after`, only the `limit` most recently updated, newest first:
     what phones older than 0.3.0 ask for.
     """
+    if ctx.get("demo"):
+        return {"items": [_candidate_row(row) for row in mobile_demo.candidates(ctx)], "scope": "own", "next": None}
     staff_id = _staff_scope(ctx["user"])
     scope = {} if staff_id is None else {"assigned_staff_id": staff_id}
     answer: dict = {"scope": "own" if staff_id else "all"}
@@ -240,11 +243,17 @@ def my_candidates(
 
 
 @router.get("/tasks")
-def my_tasks(ctx: dict = Depends(mobile.current_device)) -> dict:
+def my_tasks(ctx: dict = Depends(mobile.phone_session)) -> dict:
     """The callbacks the device user sees in the CRM, soonest due first, with when each falls due and goes overdue."""
     staff_id = _staff_scope(ctx["user"])
+    if ctx.get("demo"):
+        now = mobile._now()
+        tasks = [callback_task_item(row, now) for row in mobile_demo.candidates(ctx) if is_callback_task(row)]
+        items = sorted(tasks, key=lambda item: item["due_at"])
+    else:
+        items = callback_task_items(staff_id)
     return {
-        "items": [_task_row(item) for item in callback_task_items(staff_id)],
+        "items": [_task_row(item) for item in items],
         "scope": "own" if staff_id else "all",
         "due_after_hours": CALLBACK_DELAY_HOURS,
         "overdue_after_hours": CALLBACK_OVERDUE_HOURS,
@@ -329,8 +338,26 @@ def _find_candidate(candidate_id: Optional[str], phone_number: Optional[str], st
     return None
 
 
+def _demo_outcome(ctx: dict, payload: OutcomeIn, outcome: str, callback_at, note: Optional[str], now: datetime) -> dict:
+    """The same answer as `record_outcome`, on the demo desk and for this phone only."""
+    doc = mobile_demo.find(ctx, payload.candidate_id, payload.phone_number)
+    if doc is None:
+        return {"candidate": None, "task": None}
+    fields = {
+        "evaluation_status": _verdict(outcome, doc["evaluation_status"]),
+        "evaluation_notes": _remarks(outcome, callback_at, note, now),
+        "evaluated_at": now,
+        "updated_at": now,
+        "callback_at": callback_at,
+    }
+    mobile_demo.answer(ctx, doc["_id"], fields)
+    fresh = {**doc, **fields}
+    task = _task_row(callback_task_item(fresh, now)) if is_callback_task(fresh) else None
+    return {"candidate": _candidate_row(fresh), "task": task}
+
+
 @router.post("/outcomes")
-def record_outcome(payload: OutcomeIn, ctx: dict = Depends(mobile.current_device)) -> dict:
+def record_outcome(payload: OutcomeIn, ctx: dict = Depends(mobile.phone_session)) -> dict:
     """What the recruiter said about a call: tag the call, record the verdict, reschedule or clear the callback.
 
     Answers with the candidate and their task as `/candidates` and `/tasks`
@@ -351,6 +378,9 @@ def record_outcome(payload: OutcomeIn, ctx: dict = Depends(mobile.current_device
         callback_at = now + RETRY_AFTER_NO_ANSWER
     # Longer notes are cut rather than refused: losing the outcome would be worse.
     note = (payload.note or "").strip()[:NOTE_MAX] or None
+
+    if ctx.get("demo"):
+        return _demo_outcome(ctx, payload, outcome, callback_at, note, now)
 
     # 1. The call, when it is already uploaded; otherwise the upload carries the same values.
     if payload.client_call_id:

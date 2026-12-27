@@ -177,6 +177,19 @@ def current_device(x_api_key: str | None = Header(default=None)) -> dict:
     return {"device": device, "user": user}
 
 
+def phone_session(x_api_key: str | None = Header(default=None)) -> dict:
+    """`current_device`, or a demo phone (`app.mobile_demo`): then the answer has `demo`.
+
+    Only for an endpoint that answers a demo phone from made-up data.
+    """
+    from app import mobile_demo
+
+    token = (x_api_key or "").strip()
+    if token.startswith(mobile_demo.TOKEN_PREFIX):
+        return mobile_demo.session(token)
+    return current_device(x_api_key)
+
+
 @router.post("/login")
 def mobile_login(payload: MobileLogin) -> dict:
     """Exchange CRM credentials for a long-lived device token."""
@@ -228,16 +241,23 @@ def issue_device_token(user, device_id: str, device_name: str, app_version: str)
 
 
 @router.get("/me")
-def mobile_me(ctx: dict = Depends(current_device)) -> dict:
+def mobile_me(ctx: dict = Depends(phone_session)) -> dict:
+    from app import mobile_demo
+
     device = ctx["device"]
     return {
-        "user": _user_shape(ctx["user"]),
+        "user": mobile_demo.user_shape() if ctx.get("demo") else _user_shape(ctx["user"]),
         "device": {"device_id": device.get("device_id"), "device_name": device.get("device_name", "")},
     }
 
 
 @router.post("/logout")
-def mobile_logout(ctx: dict = Depends(current_device)) -> dict:
+def mobile_logout(ctx: dict = Depends(phone_session)) -> dict:
+    if ctx.get("demo"):
+        from app import mobile_demo
+
+        mobile_demo.sign_out(ctx)
+        return {"status": "signed_out"}
     _devices().update_one(
         {"_id": ctx["device"]["_id"]},
         {"$set": {"revoked": True, "revoked_at": _now(), "revoked_reason": "signed out"}},
@@ -385,10 +405,13 @@ def _answer_existing(existing: dict, user, recording: Optional[dict]) -> JSONRes
 def upload_call(
     metadata: str = Form(...),
     recording: UploadFile | None = File(default=None),
-    ctx: dict = Depends(current_device),
+    ctx: dict = Depends(phone_session),
 ) -> JSONResponse:
     """One call from the phone, with its recording when it has one."""
     meta = _parse_metadata(metadata)
+    if ctx.get("demo"):
+        # A reviewer's own calls: nothing of them is kept.
+        return JSONResponse(status_code=201, content={"server_call_id": uuid.uuid4().hex, "status": "stored"})
     user = ctx["user"]
     device = ctx["device"]
     audio = _read_recording(meta, recording)
@@ -576,3 +599,6 @@ def ensure_mobile_call_indexes() -> None:
     from app.mobile_pairing import ensure_pairing_indexes
 
     ensure_pairing_indexes()
+    from app.mobile_demo import ensure_demo_indexes
+
+    ensure_demo_indexes()
