@@ -164,6 +164,10 @@ LIST_PROJECTION = {
     "job.job": 1,
     "job.job_category": 1,
     "job.job_category_title": 1,
+    # Where they want to work: counted on the Overview, and the country the
+    # assignment dialog opens on.
+    "profile.destination_country": 1,
+    "job.country.destination_country": 1,
     "profile.total_experience_years": 1,
     # The list reads one thing from the career: the most recent designation,
     # as the fallback for a candidate whose profile has no `current_designation`.

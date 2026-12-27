@@ -13,7 +13,7 @@ export type DirectoryChanges =
   | { reset: false; cursor: string; items: CandidateRecord[]; removed: string[]; total: number };
 
 export interface DirectorySource {
-  page: (limit: number, skip: number, withTotal: boolean) => Promise<DirectoryPage>;
+  page: (limit: number, skip: number, withTotal: boolean, signal: AbortSignal) => Promise<DirectoryPage>;
   changes: (since: string) => Promise<DirectoryChanges>;
   /** Whose list this is. A different account never sees the last one's rows. */
   session: () => string | null;
@@ -74,17 +74,19 @@ export function applyChanges(
  */
 export function createDirectory(source: DirectorySource) {
   let held: { session: string | null; cursor: string; items: CandidateRecord[] } | null = null;
+  /** Whose load is running, and how to stop it when somebody else signs in. */
+  let run: { session: string | null; abort: AbortController } | null = null;
   let running: Promise<DirectorySnapshot> | null = null;
   let queued: Promise<DirectorySnapshot> | null = null;
   const listeners = new Set<PartialListener>();
 
-  async function readAll(): Promise<DirectorySnapshot> {
+  async function readAll(signal: AbortSignal): Promise<DirectorySnapshot> {
     const session = source.session();
-    const first = await source.page(FIRST_PAGE, 0, true);
+    const first = await source.page(FIRST_PAGE, 0, true, signal);
     let items = first.items ?? [];
     const total = first.total ?? items.length;
 
-    if (total > items.length) {
+    if (total > items.length && !signal.aborted) {
       for (const listener of listeners) listener({ items, total });
       const skips: number[] = [];
       for (let skip = FIRST_PAGE; skip < total; skip += PAGE) skips.push(skip);
@@ -93,7 +95,7 @@ export function createDirectory(source: DirectorySource) {
       const worker = async () => {
         while (next < skips.length) {
           const index = next++;
-          pages[index] = (await source.page(PAGE, skips[index], false)).items ?? [];
+          pages[index] = (await source.page(PAGE, skips[index], false, signal)).items ?? [];
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, skips.length) }, worker));
@@ -102,27 +104,31 @@ export function createDirectory(source: DirectorySource) {
       items = appendUnseen(items, pages.flat());
     }
 
-    held = first.cursor && source.session() === session
-      ? { session, cursor: first.cursor, items }
-      : null;
+    if (!signal.aborted) {
+      held = first.cursor && source.session() === session
+        ? { session, cursor: first.cursor, items }
+        : null;
+    }
     return { items, total: items.length };
   }
 
-  async function read(): Promise<DirectorySnapshot> {
+  async function read(signal: AbortSignal): Promise<DirectorySnapshot> {
     if (held && held.session !== source.session()) held = null;
-    if (!held) return readAll();
+    if (!held) return readAll(signal);
     const from = held;
     const changes = await source.changes(from.cursor);
+    // Another account signed in meanwhile: `load` drops this and asks again.
+    if (signal.aborted) return { items: from.items, total: from.items.length };
     if (changes.reset) {
       held = null;
-      return readAll();
+      return readAll(signal);
     }
     const items = applyChanges(from.items, changes.items, changes.removed);
     // The server knows how many there are. Disagreeing means a row was missed
     // somewhere, and reading the list again is the only honest way back.
     if (items.length !== changes.total) {
       held = null;
-      return readAll();
+      return readAll(signal);
     }
     if (source.session() === from.session) held = { ...from, cursor: changes.cursor, items };
     return { items, total: items.length };
@@ -135,26 +141,54 @@ export function createDirectory(source: DirectorySource) {
    * ask within the same second. A request made while one is running waits for
    * exactly one more, shared by everyone who asked, so nothing that changed
    * during the first is missed and the server is never asked more than twice.
+   *
+   * The exception is a load left over from another session. Its answer is no use
+   * to whoever has signed in since, so it is stopped rather than waited for.
    */
   function load(onPartial?: PartialListener): Promise<DirectorySnapshot> {
+    const session = source.session();
+    if (run && run.session !== session) {
+      run.abort.abort();
+      run = null;
+      running = null;
+      queued = null;
+      listeners.clear();
+    }
     if (onPartial) listeners.add(onPartial);
-    const done = <T,>(result: Promise<T>) =>
+    const done = (result: Promise<DirectorySnapshot>) =>
       result.finally(() => {
         if (onPartial) listeners.delete(onPartial);
       });
+
     if (!running) {
-      running = read().finally(() => {
-        running = null;
-      });
-      return done(running);
+      const mine = { session, abort: new AbortController() };
+      const { signal } = mine.abort;
+      run = mine;
+      const work = read(signal)
+        .finally(() => {
+          if (run !== mine) return;
+          run = null;
+          running = null;
+        })
+        // Whoever was waiting on a stopped load gets the new session's answer.
+        .then(
+          (snapshot) => (signal.aborted ? load() : snapshot),
+          (error) => {
+            if (signal.aborted) return load();
+            throw error;
+          },
+        );
+      running = work;
+      return done(work);
     }
     if (!queued) {
-      queued = running
+      const next: Promise<DirectorySnapshot> = running
         .catch(() => undefined)
         .then(() => {
-          queued = null;
+          if (queued === next) queued = null;
           return load();
         });
+      queued = next;
     }
     return done(queued);
   }

@@ -71,6 +71,9 @@ import {
   deleteCandidateAPI,
   listAllCandidates,
   listCandidates,
+  beforeTheRest,
+  getOverviewRowsAPI,
+  type OverviewRow,
   listTasksAPI,
   markCandidateViewed,
   runPollCycle,
@@ -219,6 +222,8 @@ export default function Home() {
   const [candidatePartialTotal, setCandidatePartialTotal] = useState<number | null>(null);
   // A staff member's own queue, which is read on its own ahead of the rest.
   const [ownCandidatesLoaded, setOwnCandidatesLoaded] = useState(false);
+  // The Overview's figures, which are small enough to come ahead of the list.
+  const [overviewRows, setOverviewRows] = useState<OverviewRow[] | null>(null);
   const candidatesCompleteRef = useRef(false);
   const [candidateLoadError, setCandidateLoadError] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -422,6 +427,7 @@ export default function Home() {
     setCandidates(data.items);
     setCandidateDataLoaded(true);
     setCandidatePartialTotal(null);
+    setOverviewRows(null);
     setCandidateLoadError(null);
   }, []);
 
@@ -481,6 +487,7 @@ export default function Home() {
     setCandidates([]);
     candidatesCompleteRef.current = false;
     setCandidatePartialTotal(null);
+    setOverviewRows(null);
     setOwnCandidatesLoaded(false);
     setCandidateDataLoaded(false);
     setCandidateLoading(true);
@@ -506,13 +513,23 @@ export default function Home() {
     // alone would show the wrong work. It is short: read it whole, first.
     if (user.role === "staff" && !candidatesCompleteRef.current) {
       const limit = 1000;
-      listCandidates(limit, 0, false).then(
+      beforeTheRest(listCandidates(limit, 0, false)).then(
         (own) => {
           if (!active || candidatesCompleteRef.current || own.items.length === limit) return;
           setCandidates((current) => appendUnseen(current, own.items));
           setOwnCandidatesLoaded(true);
         },
         // The whole directory is on its way and carries the same rows.
+        () => undefined,
+      );
+    }
+
+    if (user.pages?.includes("overview") && !candidatesCompleteRef.current) {
+      beforeTheRest(getOverviewRowsAPI()).then(
+        (rows) => {
+          if (active && !candidatesCompleteRef.current) setOverviewRows(rows);
+        },
+        // Without them the page waits for the list, as it always did.
         () => undefined,
       );
     }
@@ -644,9 +661,10 @@ export default function Home() {
     };
   }, [user, canReallocate]);
   const usesCandidateData = canReadCandidates && ["overview", "candidates", "assigned-candidates", "staff"].includes(currentTab);
-  // Only two screens can be useful before the whole list is here. Everything
-  // else counts across it, and part of a count is a wrong number.
+  // Three screens can be useful before the whole list is here. Everything else
+  // counts across it, and part of a count is a wrong number.
   const candidateDataReady = candidateDataLoaded
+    || (currentTab === "overview" && overviewRows !== null && candidatePartialTotal !== null)
     || (currentTab === "candidates" && candidatePartialTotal !== null)
     || (currentTab === "assigned-candidates" && user?.role === "staff" && ownCandidatesLoaded);
   const candidateDataBlocked = usesCandidateData && !candidateDataReady;
@@ -1600,7 +1618,9 @@ export default function Home() {
               <>
                 {currentTab === "overview" && (
                   <OverviewScreen
-                    candidates={candidates}
+                    candidates={candidateDataLoaded ? candidates : overviewRows ?? candidates}
+                    profiles={candidates}
+                    profilesLoading={!candidateDataLoaded}
                     logs={logs}
                     onNavigate={handleNavigate}
                     onOpenCandidate={handleOpenCandidate}

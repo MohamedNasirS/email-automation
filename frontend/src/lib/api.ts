@@ -329,11 +329,89 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
  * or editing a full profile — saving a summary back would write away every
  * field it does not carry.
  */
-export function listCandidates(limit = 200, skip = 0, withTotal = true, scope: "mine" | "all" = "mine"): Promise<CandidateListResponse> {
+export function listCandidates(limit = 200, skip = 0, withTotal = true, scope: "mine" | "all" = "mine", signal?: AbortSignal): Promise<CandidateListResponse> {
   const total = withTotal ? "" : "&with_total=false";
   return request<CandidateListResponse>(`/candidates?limit=${limit}&skip=${skip}&scope=${scope}${total}`, {
     cache: "no-store",
+    signal,
   });
+}
+
+interface OverviewColumn<T> { values: T[]; index: number[] }
+interface OverviewColumns {
+  count: number;
+  created_at: (string | null)[];
+  columns: {
+    status: OverviewColumn<string | null>;
+    source: OverviewColumn<CandidateRecord["source"]>;
+    evaluation_status: OverviewColumn<CandidateRecord["evaluation_status"]>;
+    evaluated: OverviewColumn<boolean>;
+    recruitment_status: OverviewColumn<CandidateRecord["recruitment_status"]>;
+    placement_locked: OverviewColumn<boolean>;
+    assigned: OverviewColumn<boolean>;
+    assigned_staff_name: OverviewColumn<string | null>;
+    destination: OverviewColumn<string | null>;
+  };
+}
+
+/** One candidate as the Overview counts it: no name, no contact, not openable. */
+export type OverviewRow = Pick<
+  CandidateRecord,
+  "status" | "source" | "evaluation_status" | "recruitment_status" | "placement_locked"
+> & {
+  created_at?: string | null;
+  evaluated_at?: string | null;
+  assigned_staff_id?: string | null;
+  assigned_staff_name?: string | null;
+  profile?: { destination_country?: string | null } | null;
+  job?: { country?: { destination_country?: string | null } | null } | null;
+};
+
+/**
+ * Everything the Overview counts, in a few dozen kilobytes.
+ *
+ * Rebuilt here into the fields it reads from the real list, so the same code
+ * adds up both and the figures cannot move when the list arrives.
+ */
+export async function getOverviewRowsAPI(): Promise<OverviewRow[]> {
+  const { count, created_at, columns } = await request<OverviewColumns>("/candidates/overview", { cache: "no-store" });
+  const at = <T,>(column: OverviewColumn<T>, row: number) => column.values[column.index[row]];
+  return Array.from({ length: count }, (_, row) => {
+    const destination = at(columns.destination, row);
+    return {
+      created_at: created_at[row],
+      status: at(columns.status, row) as CandidateRecord["status"],
+      source: at(columns.source, row),
+      evaluation_status: at(columns.evaluation_status, row),
+      evaluated_at: at(columns.evaluated, row) ? created_at[row] ?? "yes" : null,
+      recruitment_status: at(columns.recruitment_status, row),
+      placement_locked: at(columns.placement_locked, row),
+      assigned_staff_id: at(columns.assigned, row) ? "assigned" : null,
+      assigned_staff_name: at(columns.assigned_staff_name, row),
+      profile: { destination_country: destination },
+    };
+  });
+}
+
+/** Small requests a screen needs before it can show anything. */
+const urgent = new Set<Promise<unknown>>();
+/** Longest the bulk of the directory gives way for: one of them may be stuck. */
+const URGENT_WAIT_MS = 4000;
+
+/** Marks a request the bulk of the directory should let through first. */
+export function beforeTheRest<T>(work: Promise<T>): Promise<T> {
+  urgent.add(work);
+  const settled = () => void urgent.delete(work);
+  work.then(settled, settled);
+  return work;
+}
+
+async function screenIsServed(): Promise<void> {
+  if (urgent.size === 0) return;
+  await Promise.race([
+    Promise.allSettled([...urgent]),
+    new Promise((resolve) => setTimeout(resolve, URGENT_WAIT_MS)),
+  ]);
 }
 
 /**
@@ -342,7 +420,12 @@ export function listCandidates(limit = 200, skip = 0, withTotal = true, scope: "
  */
 const candidateDirectory = createDirectory({
   session: getToken,
-  page: (limit, skip, withTotal) => listCandidates(limit, skip, withTotal, "all"),
+  page: async (limit, skip, withTotal, signal) => {
+    // The first page is what somebody is looking at. The rest is bulk, and on
+    // a slow line it would crowd out the small answers the screen is waiting on.
+    if (skip > 0) await screenIsServed();
+    return listCandidates(limit, skip, withTotal, "all", signal);
+  },
   changes: (since) =>
     request<DirectoryChanges>(`/candidates/changes?since=${encodeURIComponent(since)}`, { cache: "no-store" }),
 });
@@ -1964,8 +2047,8 @@ export function listJobOrdersAPI(): Promise<{ items: JobOrderRecord[] }> {
  */
 const jobOrderPool = createDirectory({
   session: getToken,
-  page: (limit, skip) =>
-    request<CandidateListResponse>(`/job-orders/candidate-pool?limit=${limit}&skip=${skip}`, { cache: "no-store" }),
+  page: (limit, skip, _withTotal, signal) =>
+    request<CandidateListResponse>(`/job-orders/candidate-pool?limit=${limit}&skip=${skip}`, { cache: "no-store", signal }),
   changes: (since) =>
     request<DirectoryChanges>(`/job-orders/candidate-pool/changes?since=${encodeURIComponent(since)}`, { cache: "no-store" }),
 });

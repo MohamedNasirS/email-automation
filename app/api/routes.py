@@ -393,6 +393,46 @@ _directory_feed = DirectoryFeed(
 _pool_feed = DirectoryFeed(lambda: _candidate_pool_rows(limit=0, skip=0))
 
 
+def _overview_columns(rows: list[dict]) -> dict:
+    """What the Overview counts, a column at a time, with no candidate's details.
+
+    A few thousand rows of this is a few dozen kilobytes, where the list itself
+    is over a megabyte: each column repeats a handful of values, so it is sent
+    as those values once and a number per candidate.
+    """
+    def destination(row: dict) -> str | None:
+        profile, job = row.get("profile"), row.get("job")
+        country = job.get("country") if isinstance(job, dict) else None
+        return (
+            (profile.get("destination_country") if isinstance(profile, dict) else None)
+            or (country.get("destination_country") if isinstance(country, dict) else None)
+            or None
+        )
+
+    def created(row: dict) -> str | None:
+        at = row.get("created_at")
+        # To the second: the fraction is most of the bytes and none of the chart.
+        return at.isoformat(timespec="seconds") if isinstance(at, datetime) else at
+
+    readers = {
+        "status": lambda row: row.get("status"),
+        "source": lambda row: row.get("source"),
+        "evaluation_status": lambda row: row.get("evaluation_status"),
+        "evaluated": lambda row: bool(row.get("evaluated_at")),
+        "recruitment_status": lambda row: row.get("recruitment_status"),
+        "placement_locked": lambda row: bool(row.get("placement_locked")),
+        "assigned": lambda row: bool(row.get("assigned_staff_id")),
+        "assigned_staff_name": lambda row: row.get("assigned_staff_name"),
+        "destination": destination,
+    }
+    columns = {}
+    for name, read in readers.items():
+        seen: dict = {}
+        index = [seen.setdefault(read(row), len(seen)) for row in rows]
+        columns[name] = {"values": list(seen), "index": index}
+    return {"count": len(rows), "created_at": [created(row) for row in rows], "columns": columns}
+
+
 def _changes_response(feed: DirectoryFeed, since: str) -> Response:
     changes = feed.changes(since)
     if changes is None:
@@ -689,6 +729,12 @@ def list_candidates(
         "items": items,
         "cursor": cursor,
     })
+
+
+@app.get("/candidates/overview")
+def candidate_overview(_user: dict = Depends(require_page("candidates"))) -> Response:
+    """The figures behind the Overview, without waiting for the directory."""
+    return _json_rows(_overview_columns(_directory_feed.rows()))
 
 
 @app.get("/candidates/changes")

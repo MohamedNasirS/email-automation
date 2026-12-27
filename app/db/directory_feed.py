@@ -68,10 +68,7 @@ class DirectoryFeed:
         """Everything after `since`, or None when the reader has to start over."""
         asked_at = time.perf_counter()
         with self._lock:
-            # Several tabs ask at once. A scan that began after this request
-            # arrived already includes every write this reader could expect.
-            if self._scanned_at is None or self._scanned_at <= asked_at:
-                self._scan()
+            self._scan_since(asked_at)
             position = self._position(since)
             if position is None:
                 return None
@@ -85,6 +82,19 @@ class DirectoryFeed:
                 removed=removed,
                 total=len(self._prints),
             )
+
+    def rows(self) -> List[dict]:
+        """The whole list as it is now. Shared with the feed: read, never edit."""
+        asked_at = time.perf_counter()
+        with self._lock:
+            self._scan_since(asked_at)
+            return list(self._rows.values())
+
+    def _scan_since(self, asked_at: float) -> None:
+        # Several tabs ask at once. A scan that began after this request
+        # arrived already includes every write this reader could expect.
+        if self._scanned_at is None or self._scanned_at <= asked_at:
+            self._scan()
 
     def _cursor(self) -> str:
         return f"{self._epoch}.{self._seq}"

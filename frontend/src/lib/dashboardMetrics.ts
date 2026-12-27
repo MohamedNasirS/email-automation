@@ -32,7 +32,7 @@ export interface Delta {
   percent: number | null;
 }
 
-export const isVerified = (c: CandidateRecord) => c.status === "verified";
+export const isVerified = (c: Pick<CandidateRecord, "status">) => c.status === "verified";
 
 export const needsReview = (c: CandidateRecord) =>
   Boolean(c.nationality_check) ||

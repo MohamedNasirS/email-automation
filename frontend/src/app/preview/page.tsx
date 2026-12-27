@@ -276,6 +276,7 @@ export default function PreviewPage() {
             {screen === "overview" && (
               <OverviewScreen
                 candidates={candidates}
+                profiles={candidates}
                 logs={[]}
                 onNavigate={go}
                 onOpenCandidate={noop}

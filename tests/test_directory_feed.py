@@ -181,6 +181,31 @@ def test_the_list_leaves_out_what_no_list_shows(api):
     assert stored["profile"]["work_experience"][0]["company"] == "Acme"
 
 
+def test_the_overview_counts_everybody_and_names_nobody(api):
+    api.collection.update_one({"_id": "cand-1"}, {"$set": {
+        "status": "verified", "source": "whatsapp", "assigned_staff_id": "s1", "assigned_staff_name": "Asha",
+        "evaluated_at": datetime(2026, 12, 2, tzinfo=timezone.utc), "placement_locked": True,
+        "profile.destination_country": "Qatar", "job": {"country": {"destination_country": "Oman"}},
+    }})
+    api.collection.update_one({"_id": "cand-2"}, {"$set": {"job": {"country": {"destination_country": "Kuwait"}}}})
+    response = api.get("/candidates/overview")
+    assert "Candidate 1" not in response.text
+
+    body = response.json()
+    listed = api.get("/candidates?scope=all").json()["items"]
+    assert body["count"] == len(listed) == 5
+    column = lambda name: [body["columns"][name]["values"][at] for at in body["columns"][name]["index"]]  # noqa: E731
+    # Row for row what the list itself says.
+    for name in ("status", "source", "assigned_staff_name"):
+        assert column(name) == [row.get(name) for row in listed]
+    assert body["created_at"] == [row["created_at"] for row in listed]
+    where = [row["id"] for row in listed].index("cand-1")
+    for name in ("evaluated", "placement_locked", "assigned"):
+        assert [at for at, value in enumerate(column(name)) if value] == [where]
+    assert column("destination")[where] == "Qatar"
+    assert column("destination").count("Kuwait") == 1
+
+
 def test_a_placed_candidate_leaves_the_pool(api):
     cursor = api.get("/job-orders/candidate-pool").json()["cursor"]
     api.collection.update_one({"_id": "cand-4"}, {"$set": {"placement_locked": True}})
@@ -190,7 +215,7 @@ def test_a_placed_candidate_leaves_the_pool(api):
     assert api.get("/job-orders/candidate-pool?limit=2").json()["total"] == 4
 
 
-@pytest.mark.parametrize("path", ["/candidates/changes", "/job-orders/candidate-pool/changes"])
+@pytest.mark.parametrize("path", ["/candidates/changes", "/candidates/overview", "/job-orders/candidate-pool/changes"])
 def test_changes_need_the_page(api, path):
     app.dependency_overrides[current_user] = lambda: {**ADMIN, "role": "staff", "pages": ["tasks"]}
     # 404, like every page this account was not given (see `require_page`).

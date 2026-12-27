@@ -9,12 +9,17 @@ import { candidateNameOf, formatDateFull, formatInt, initialsOf } from "@/lib/fo
 import { useIsMounted } from "@/lib/useIsMounted";
 import type { NavId } from "@/lib/nav";
 import { useRouteState } from "@/lib/route";
-import type { CandidateRecord } from "@/lib/api";
+import type { CandidateRecord, OverviewRow } from "@/lib/api";
 import type { LogEntry } from "@/components/dashboard/ActivityLog";
 import styles from "./OverviewScreen.module.css";
 
 interface OverviewScreenProps {
-  candidates: CandidateRecord[];
+  /** What the figures count: every candidate, though not always in full. */
+  candidates: OverviewRow[];
+  /** The profiles themselves, newest first, for the table of recent ones. */
+  profiles: CandidateRecord[];
+  /** Only the newest profiles are here so far; the figures are complete. */
+  profilesLoading?: boolean;
   logs: LogEntry[];
   onNavigate: (id: NavId) => void;
   onOpenCandidate: (candidate: CandidateRecord) => void;
@@ -28,18 +33,18 @@ const ORANGE = "#f58b32";
 const COLORS = ["#62c9f5", "#fa9250", "#f5ce4f", "#a999df", "#5dbb8b"];
 const PIPELINE_STATES = new Set(["submitted", "interviewing", "interview_completed", "offered", "placed"]);
 
-function createdTime(candidate: CandidateRecord) {
+function createdTime(candidate: Pick<OverviewRow, "created_at">) {
   const at = Date.parse(candidate.created_at || "");
   return Number.isFinite(at) ? at : null;
 }
 
-function periodStart(period: Period, anchor: Date, candidates: CandidateRecord[]) {
+function periodStart(period: Period, anchor: Date, candidates: OverviewRow[]) {
   if (period === "year") return new Date(anchor.getFullYear(), 0, 1).getTime();
   if (period === "all") return Math.min(anchor.getTime() - 90 * DAY, ...candidates.flatMap((candidate) => { const at = createdTime(candidate); return at === null ? [] : [at]; }));
   return anchor.getTime() - (period === "quarter" ? 90 : 30) * DAY;
 }
 
-function seriesFor(candidates: CandidateRecord[], start: number, end: number, predicate: (candidate: CandidateRecord) => boolean = () => true, cumulative = false): Point[] {
+function seriesFor(candidates: OverviewRow[], start: number, end: number, predicate: (candidate: OverviewRow) => boolean = () => true, cumulative = false): Point[] {
   const count = 7;
   const width = Math.max(DAY, end - start + 1) / count;
   let running = 0;
@@ -107,7 +112,7 @@ function RankedBars({ items, empty, colors = COLORS }: { items: { label: string;
   return <div className={styles.ranked}>{items.length ? items.slice(0, 4).map((item, index) => <div key={item.label}><div className={styles.rankedLabel}><span>{item.label}</span><strong>{formatInt(item.value)}</strong></div><div className={styles.rankedTrack}><i style={{ width: `${item.value / peak * 100}%`, background: colors[index % colors.length] }} /></div></div>) : <p className={styles.rankedEmpty}>{empty}</p>}</div>;
 }
 
-export default function OverviewScreen({ candidates, onNavigate, onOpenCandidate }: OverviewScreenProps) {
+export default function OverviewScreen({ candidates, profiles, profilesLoading = false, onNavigate, onOpenCandidate }: OverviewScreenProps) {
   const [period, setPeriod] = useRouteState<Period>("overview.period", "year");
   const [query, setQuery] = useRouteState("overview.query", "");
   const [anchor] = useState(() => new Date());
@@ -115,31 +120,32 @@ export default function OverviewScreen({ candidates, onNavigate, onOpenCandidate
   const metrics = useMemo(() => {
     const start = periodStart(period, anchor, candidates);
     const end = anchor.getTime();
-    const pool = candidates.filter((candidate) => { const at = createdTime(candidate); return at === null ? period === "all" : at >= start && at <= end; });
+    const inPeriod = (candidate: Pick<OverviewRow, "created_at">) => { const at = createdTime(candidate); return at === null ? period === "all" : at >= start && at <= end; };
+    const pool = candidates.filter(inPeriod);
     const previous = candidates.filter((candidate) => { const at = createdTime(candidate); return at !== null && at >= start - (end - start) && at < start; }).length;
     const total = pool.length;
     const verified = pool.filter(isVerified).length;
-    const isReviewed = (candidate: CandidateRecord) => Boolean(candidate.evaluated_at || (candidate.evaluation_status && candidate.evaluation_status !== "pending") || isVerified(candidate));
+    const isReviewed = (candidate: OverviewRow) => Boolean(candidate.evaluated_at || (candidate.evaluation_status && candidate.evaluation_status !== "pending") || isVerified(candidate));
     const reviewed = pool.filter(isReviewed).length;
     const allocated = pool.filter((candidate) => candidate.assigned_staff_id).length;
-    const progressing = (candidate: CandidateRecord) => PIPELINE_STATES.has(candidate.recruitment_status || "") || Boolean(candidate.placement_locked);
+    const progressing = (candidate: OverviewRow) => PIPELINE_STATES.has(candidate.recruitment_status || "") || Boolean(candidate.placement_locked);
     const ratio = (count: number) => total ? Math.round(count / total * 100) : 0;
     const intake = seriesFor(pool, start, end);
     const quality = intake.map((point, index) => ({ ...point, value: point.value ? Math.round(seriesFor(pool, start, end, isVerified)[index].value / point.value * 100) : 0 }));
-    const tally = (getLabel: (candidate: CandidateRecord) => string | null) => {
+    const tally = (getLabel: (candidate: OverviewRow) => string | null) => {
       const counts = new Map<string, number>();
       pool.forEach((candidate) => { const label = getLabel(candidate); if (label) counts.set(label, (counts.get(label) || 0) + 1); });
       return [...counts].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
     };
-    return { pool, total, verified, reviewed, allocated, ratio, intake, reviews: seriesFor(pool, start, end, isReviewed), quality, growth: seriesFor(pool, start, end, undefined, true), pipeline: seriesFor(pool, start, end, progressing, true), pipelineCount: pool.filter(progressing).length, percent: period === "all" || !previous ? null : (total - previous) / previous * 100, sources: [
+    return { inPeriod, total, verified, reviewed, allocated, ratio, intake, reviews: seriesFor(pool, start, end, isReviewed), quality, growth: seriesFor(pool, start, end, undefined, true), pipeline: seriesFor(pool, start, end, progressing, true), pipelineCount: pool.filter(progressing).length, percent: period === "all" || !previous ? null : (total - previous) / previous * 100, sources: [
       { label: "WhatsApp", value: pool.filter((candidate) => candidate.source === "whatsapp").length },
       { label: "Email", value: pool.filter((candidate) => !candidate.source || candidate.source === "email").length },
       { label: "Direct entry", value: pool.filter((candidate) => candidate.source === "manual" || candidate.source === "upload").length },
       { label: "Agents", value: pool.filter((candidate) => candidate.source === "agent").length },
       { label: "Website", value: pool.filter((candidate) => candidate.source === "website").length },
-    ], workload: tally((candidate) => candidate.assigned_staff_name || (candidate.assigned_staff_id ? "Assigned team" : null)), destinations: tally((candidate) => candidate.job?.country?.selected_names?.[0] || candidate.job?.country?.destination_country || null) };
+    ], workload: tally((candidate) => candidate.assigned_staff_name || (candidate.assigned_staff_id ? "Assigned team" : null)), destinations: tally((candidate) => candidate.profile?.destination_country || candidate.job?.country?.destination_country || null) };
   }, [candidates, period, anchor]);
-  const recent = useMemo(() => [...metrics.pool].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")).filter((candidate) => [candidateNameOf(candidate), candidate.profile?.current_designation, candidate.profile?.email].join(" ").toLowerCase().includes(query.toLowerCase())).slice(0, 5), [metrics.pool, query]);
+  const recent = useMemo(() => profiles.filter(metrics.inPeriod).sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")).filter((candidate) => [candidateNameOf(candidate), candidate.profile?.current_designation, candidate.profile?.email].join(" ").toLowerCase().includes(query.toLowerCase())).slice(0, 5), [profiles, metrics, query]);
 
   if (!mounted) return <DashboardSkeleton />;
 
@@ -173,7 +179,7 @@ export default function OverviewScreen({ candidates, onNavigate, onOpenCandidate
         const name = candidateNameOf(candidate);
         const state = isVerified(candidate) ? "Verified" : needsReview(candidate) ? "Needs review" : "In progress";
         return <tr key={candidate.id}><td><span className={styles.person}><span className={styles.avatar}>{initialsOf(name)}</span><span><strong>{name}</strong><small>{candidate.profile?.email || candidate.profile?.phone || "No contact on file"}</small></span></span></td><td>{candidate.profile?.current_designation || candidate.job?.job || "—"}</td><td><span className={styles.sourceDot} style={{ background: candidate.source === "whatsapp" ? COLORS[0] : candidate.source === "agent" ? COLORS[3] : candidate.source === "website" ? COLORS[4] : candidate.source === "manual" || candidate.source === "upload" ? COLORS[2] : COLORS[1] }} />{candidate.source === "whatsapp" ? "WhatsApp" : candidate.source === "agent" ? "Agent" : candidate.source === "website" ? "Website" : candidate.source === "manual" || candidate.source === "upload" ? "Direct entry" : "Email"}</td><td>{candidate.created_at ? formatDateFull(new Date(candidate.created_at)) : "—"}</td><td><span className={styles.status}><i style={{ background: state === "Verified" ? "#43a776" : state === "Needs review" ? ORANGE : "#9a9a9a" }} />{state}</span></td><td><button type="button" className={styles.openCandidate} aria-label={`Open ${name}`} onClick={() => onOpenCandidate(candidate)}><ArrowRight size={15} /></button></td></tr>;
-      })}</tbody></table></div> : <div className={styles.empty}><strong>{query ? "No matching candidates" : "Your next candidate starts here"}</strong><p>{query ? "Try a different name, designation, or email." : "Add a candidate or connect your sourcing channels to start building your pipeline."}</p><button type="button" onClick={() => query ? setQuery("") : onNavigate("candidate-entry")}>{query ? "Clear search" : "Add your first candidate"}<ArrowRight size={14} /></button></div>}
+      })}</tbody></table></div> : <div className={styles.empty}><strong>{profilesLoading ? "Still loading older candidates" : query ? "No matching candidates" : "Your next candidate starts here"}</strong><p>{profilesLoading ? "The rest will appear here in a moment." : query ? "Try a different name, designation, or email." : "Add a candidate or connect your sourcing channels to start building your pipeline."}</p><button type="button" onClick={() => query ? setQuery("") : onNavigate("candidate-entry")}>{query ? "Clear search" : "Add your first candidate"}<ArrowRight size={14} /></button></div>}
       <button type="button" className={styles.textLink} onClick={() => onNavigate("candidates")}>View all candidates<ArrowRight size={13} /></button>
     </section>
   </div>;
