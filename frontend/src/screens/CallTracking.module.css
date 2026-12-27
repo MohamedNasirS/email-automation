@@ -146,17 +146,11 @@
 /* ── Headline figures ────────────────────────────────────────────────────── */
 .kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.85rem;
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-@media (max-width: 1400px) {
-  .kpis {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 720px) {
@@ -185,6 +179,7 @@
 /* The series a tile counts is marked by a short rule in its colour, never by
    colouring the number. */
 .kpi_picked::before,
+.kpi_later::before,
 .kpi_missed::before {
   content: "";
   position: absolute;
@@ -194,6 +189,10 @@
   height: 1.1rem;
   border-radius: 0 3px 3px 0;
   background: var(--ct-picked);
+}
+
+.kpi_later::before {
+  background: var(--ct-later);
 }
 
 .kpi_missed::before {
@@ -278,23 +277,6 @@
 .delta_flat {
   background: var(--tint-2);
   color: var(--text-muted);
-}
-
-.meter {
-  position: relative;
-  display: block;
-  height: 6px;
-  min-width: 48px;
-  border-radius: 999px;
-  background: var(--tint-2);
-  overflow: hidden;
-}
-
-.meterFill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: 999px;
-  background: var(--ct-picked);
 }
 
 /* ── Calls over time ─────────────────────────────────────────────────────── */
@@ -607,25 +589,6 @@ th.num .sortBtn {
   flex: none;
 }
 
-.rateCell {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 112px;
-}
-
-.rateCell .meter {
-  flex: 1;
-}
-
-.rateCell b {
-  min-width: 2.6rem;
-  text-align: right;
-  font-size: 0.82rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-main);
-}
-
 .alertNum {
   display: inline-flex;
   align-items: center;
@@ -877,6 +840,42 @@ th.num .sortBtn {
 
 .link:hover {
   text-decoration-color: currentColor;
+}
+
+/* A person with several calls: a row that opens to the calls under it. */
+.logTable .toggleCell {
+  width: 2rem;
+  padding-right: 0;
+}
+
+.toggle {
+  display: inline-flex;
+  padding: 0.25rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  background: var(--tint-2);
+}
+
+.toggle svg {
+  transition: transform 0.15s ease;
+}
+
+.toggle .toggleOpen {
+  transform: rotate(90deg);
+}
+
+.nestedRow td {
+  background: var(--tint-1, var(--tint-2));
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .when {

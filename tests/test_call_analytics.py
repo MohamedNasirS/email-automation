@@ -101,6 +101,14 @@ def seed(env):
     call(env, "asha", "outgoing", "+919000011111", ist(30, 16, month=11), 20)                # 10 the week before
 
 
+def ways(figures: dict) -> dict:
+    """Each way's calls, picked, talked later and not picked."""
+    return {
+        way: tuple(figures[key] for key in (way, f"{way}_picked", f"{way}_talked_later", f"{way}_not_picked"))
+        for way in ("outgoing", "incoming")
+    }
+
+
 def analytics(env, **params):
     response = as_user(env, "admin").get("/api/calls/analytics", params=params)
     assert response.status_code == 200, response.text
@@ -115,6 +123,7 @@ def test_only_a_super_admin_reads_call_tracking(env, who):
     client = as_user(env, who)
     assert client.get("/api/calls/analytics").status_code == 403
     assert client.get("/api/calls/log").status_code == 403
+    assert client.get("/api/calls/log/people").status_code == 403
     assert client.get("/api/calls/log.csv").status_code == 403
 
 
@@ -141,7 +150,7 @@ def test_the_week_in_figures(env):
     # Two missed calls were talked to later (one by a colleague, one the next day), one is still missed.
     assert (totals["talked_later"], totals["not_picked"]) == (2, 3)
     assert (totals["not_answered"], totals["missed"], totals["declined"]) == (1, 1, 1)
-    assert (totals["outgoing"], totals["incoming"]) == (4, 5)
+    assert ways(totals) == {"outgoing": (4, 3, 0, 1), "incoming": (5, 1, 2, 2)}
     assert totals["pickup_rate"] == round(4 / 9, 4)
     assert totals["talk_sec"] == 95 + 30 + 60 + 45
     assert totals["avg_talk_sec"] == 58
@@ -212,11 +221,30 @@ def test_a_missed_call_stays_missed_until_somebody_talks_to_them(env):
 
     call(env, "asha", "incoming", "+919000088888", ist(10, 11), 75)  # they rang again and Asha picked up
     body = analytics(env)
-    assert (body["totals"]["missed"], body["totals"]["talked_later"]) == (0, 1)
-    assert body["totals"]["avg_return_min"] == 120
+    # The call back nobody answered is settled by the same conversation as the missed call.
+    assert (body["totals"]["missed"], body["totals"]["talked_later"], body["totals"]["not_answered"]) == (0, 2, 0)
+    assert body["totals"]["avg_return_min"] == 105
     assert body["waiting"] == []
-    # The call that did not connect, and the one that did, keep their own results.
-    assert (body["totals"]["picked"], body["totals"]["not_answered"], body["totals"]["calls"]) == (2, 1, 4)
+    assert (body["totals"]["picked"], body["totals"]["not_picked"], body["totals"]["calls"]) == (2, 0, 4)
+
+
+def test_an_unanswered_call_leaves_not_picked_once_they_are_talked_to(env):
+    """Outgoing and declined calls follow the rule missed ones do, in the cards and in the log."""
+    call(env, "ravi", "outgoing", "+919000088888", ist(10, 9))      # dialled, no answer
+    call(env, "ravi", "rejected", "+919000099999", ist(10, 9, 5))   # rang, declined
+    call(env, "ravi", "outgoing", "+919000012345", ist(10, 9, 10))  # dialled, no answer, never talked to
+    before = analytics(env)["totals"]
+    assert ways(before) == {"outgoing": (2, 0, 0, 2), "incoming": (1, 0, 0, 1)}
+    assert (before["not_answered"], before["declined"], before["not_picked"]) == (2, 1, 3)
+
+    call(env, "asha", "outgoing", "+919000088888", ist(10, 10), 40)  # a colleague gets through
+    call(env, "ravi", "outgoing", "+919000099999", ist(10, 11), 40)
+    after = analytics(env)["totals"]
+    assert ways(after) == {"outgoing": (4, 2, 1, 1), "incoming": (1, 0, 1, 0)}
+    assert (after["not_answered"], after["declined"], after["talked_later"], after["not_picked"]) == (1, 0, 2, 1)
+    for status in ("picked", "talked_later", "not_picked", "not_answered", "missed", "declined"):
+        assert log(env, status=status)["total"] == after[status], status
+    assert log(env, status="talked_later", direction="outgoing")["total"] == 1
 
 
 def test_a_missed_call_from_a_hidden_number_stays_missed(env):
@@ -317,6 +345,71 @@ def test_the_log_finds_a_call_by_number_or_by_candidate_name(env):
     assert (row["status"], row["outcome_label"], row["has_recording"]) == ("picked", "Interested", True)
 
 
+def people(env, **params):
+    response = as_user(env, "admin").get("/api/calls/log/people", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_calls_with_one_person_are_one_row_whoever_on_the_team_made_them(env):
+    seed(env)
+    call(env, "asha", "outgoing", "09000011111", ist(10, 14))                   # the same person, not answered
+    call(env, "ravi", "outgoing", "+919000011111", ist(7, 9), 5, notes="Old")   # and days before
+
+    body = people(env)
+    assert (body["total"], body["calls"]) == (7, 11)
+    assert [row["calls"][0]["phone_number"][-5:] for row in body["items"]] == [
+        "11111", "66666", "55555", "33333", "22222", "44444", "77777",
+    ]
+    arjun = body["items"][0]
+    assert (arjun["count"], arjun["outgoing"], arjun["incoming"], arjun["talk_sec"]) == (3, 3, 0, 100)
+    assert arjun["statuses"] == {"picked": 2, "not_answered": 1}
+    assert [person["name"] for person in arjun["staff"]] == ["Asha", "Ravi"]
+    assert (arjun["outcome_label"], arjun["notes"], arjun["recordings"]) == ("Interested", "Wants Saudi", 1)
+    assert [row["duration_sec"] for row in arjun["calls"]] == [0, 95, 5]
+    assert arjun["calls"][0]["candidate"]["name"] == "Arjun Kumar"
+
+    called_back = body["items"][3]
+    assert called_back["statuses"] == {"picked": 1, "talked_later": 1}
+    assert (called_back["outgoing"], called_back["incoming"]) == (1, 1)
+
+
+def test_the_people_are_paged_and_their_calls_never_split_over_two_pages(env):
+    seed(env)
+    call(env, "ravi", "outgoing", "+919000011111", ist(5, 9), 5)  # the oldest call, the latest person but two
+
+    everyone = people(env)
+    pages = [people(env, limit=2, skip=skip) for skip in (0, 2, 4, 6)]
+    assert [row["key"] for page in pages for row in page["items"]] == [row["key"] for row in everyone["items"]]
+    assert sum(row["count"] for page in pages for row in page["items"]) == everyone["calls"] == 10
+    assert people(env, limit=2, skip=50)["items"] == []
+
+
+def test_the_grouped_log_filters_calls_before_it_groups_them(env):
+    seed(env)
+    assert [row["key"] for row in people(env, status="missed")["items"]] == ["9000044444"]
+    later = people(env, status="talked_later")["items"]
+    assert [(row["key"], row["count"]) for row in later] == [("9000033333", 1), ("9000077777", 1)]
+    assert people(env, q="Arjun")["total"] == 1
+    assert people(env, q="nobody at all") == {"total": 0, "calls": 0, "items": []}
+
+
+def test_hidden_numbers_are_never_taken_for_one_person(env):
+    call(env, "ravi", "missed", "", ist(10, 9))
+    call(env, "ravi", "missed", "", ist(10, 10))
+    body = people(env)
+    assert body["total"] == 2
+    assert [row["count"] for row in body["items"]] == [1, 1]
+
+
+def test_a_person_called_very_often_is_counted_whole_and_listed_in_part(env, monkeypatch):
+    monkeypatch.setattr("app.call_analytics.PERSON_CALLS", 2)
+    for hour in (9, 10, 11):
+        call(env, "ravi", "outgoing", "+919000011111", ist(10, hour), 10)
+    row = people(env)["items"][0]
+    assert (row["count"], row["talk_sec"], len(row["calls"])) == (3, 30, 2)
+
+
 def test_the_log_downloads_as_a_spreadsheet(env):
     seed(env)
     response = as_user(env, "admin").get("/api/calls/log.csv", params={"status": "picked"})
@@ -346,5 +439,5 @@ def test_a_candidates_missed_call_changes_once_they_are_talked_to(env):
     call(env, "ravi", "missed", "+919000011111", ist(9, 10))
     rows = as_user(env, "ravi").get("/candidates/c1/calls").json()["calls"]
     assert [(row["status"], row["status_label"]) for row in rows] == [
-        ("picked", "Picked"), ("talked_later", "Talked later"),
+        ("picked", "Picked"), ("talked_later", "Called back later"),
     ]

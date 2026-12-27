@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -14,7 +14,6 @@ import {
   Loader2,
   Minus,
   Pause,
-  Percent,
   PhoneCall,
   PhoneIncoming,
   PhoneMissed,
@@ -39,12 +38,14 @@ import {
   callRecordingUrl,
   callReportPdfUrl,
   getCallAnalyticsAPI,
-  getCallLogAPI,
+  getCallLogPeopleAPI,
   getCallReportRecipientAPI,
   sendCallReportAPI,
   type CallAnalytics,
   type CallDirection,
   type CallLogFilters,
+  type CallLogPeople,
+  type CallLogPerson,
   type CallLogRow,
   type CallReportRecipient,
   type CallSeriesSlot,
@@ -61,11 +62,15 @@ import styles from "./CallTracking.module.css";
  *
  * One date range and one person filter drive the whole page, the call log
  * included, so every number on it answers the same question. "Picked" is a
- * call that connected (any talk time at all). "Talked later" is a missed call
- * whose caller the team has talked to since, so it is no longer missed. "Not
- * picked" is everything else, split into why: an outgoing call that rang out,
- * an incoming call nobody answered, or one declined on the handset. The
+ * call that connected (any talk time at all). "Called back later" is a call
+ * that did not connect, either way, with someone the team has talked to since,
+ * so it is no longer counted as not picked. "Not picked" is everything else,
+ * split into why: an outgoing call that rang out, an incoming call nobody
+ * answered, or one declined on the handset. The
  * definitions live in `app/call_analytics.py`; this screen only draws them.
+ *
+ * The log shows a person once, however many calls they had: the server groups
+ * it by phone number, and a row opens to the calls behind it.
  */
 
 interface CallTrackingScreenProps {
@@ -174,10 +179,6 @@ function waitSpan(minutes: number): string {
   return rest ? `${days}d ${rest}h` : `${days}d`;
 }
 
-function percent(rate: number | null): string {
-  return rate === null ? "—" : `${Math.round(rate * 100)}%`;
-}
-
 function stamp(iso: string | null): { day: string; time: string } {
   if (!iso) return { day: "—", time: "" };
   const date = new Date(iso);
@@ -216,14 +217,6 @@ function countDelta(current: number, previous: number, higherIsBetter: boolean |
   };
 }
 
-function rateDelta(current: number | null, previous: number | null): Delta | null {
-  if (current === null || previous === null) return null;
-  const points = Math.round((current - previous) * 1000) / 10;
-  if (points === 0) return { text: "0 pts", tone: "flat", direction: "flat" };
-  const up = points > 0;
-  return { text: `${up ? "+" : ""}${points} pts`, tone: up ? "good" : "bad", direction: up ? "up" : "down" };
-}
-
 function DeltaChip({ delta, compare }: { delta: Delta; compare: string }) {
   const Icon = delta.direction === "up" ? ArrowUpRight : delta.direction === "down" ? ArrowDownRight : Minus;
   return (
@@ -247,7 +240,6 @@ function Kpi({
   delta,
   compare,
   tone,
-  children,
 }: {
   icon: LucideIcon;
   label: string;
@@ -255,8 +247,7 @@ function Kpi({
   foot: ReactNode;
   delta?: Delta | null;
   compare: string;
-  tone?: "picked" | "missed" | "alert";
-  children?: ReactNode;
+  tone?: "picked" | "later" | "missed" | "alert";
 }) {
   return (
     <li className={`${styles.kpi} ${tone ? styles[`kpi_${tone}`] : ""}`}>
@@ -268,7 +259,6 @@ function Kpi({
         <span className={styles.kpiValue}>{value}</span>
         {delta && <DeltaChip delta={delta} compare={compare} />}
       </div>
-      {children}
       <p className={styles.kpiFoot}>{foot}</p>
     </li>
   );
@@ -368,7 +358,7 @@ function CallsChart({
         viewBox={`0 0 ${width} ${HEIGHT}`}
         role="img"
         tabIndex={0}
-        aria-label={`Calls by ${granularity}: picked, talked later and not picked. Use the arrow keys to read each ${granularity}.`}
+        aria-label={`Calls by ${granularity}: picked, called back later and not picked. Use the arrow keys to read each ${granularity}.`}
         onKeyDown={move}
         onFocus={() => setActive((current) => current ?? Math.max(0, series.findLastIndex((slot) => slot.calls > 0)))}
         onBlur={() => setActive(null)}
@@ -437,11 +427,10 @@ function CallsChart({
         <div className={styles.tooltip} style={{ left: tipLeft }} role="status">
           <strong>{slotTitle(shown, granularity)}</strong>
           <span className={styles.tipRow}><i className={styles.swatchPicked} aria-hidden="true" />Picked<b>{shown.picked}</b></span>
-          <span className={styles.tipRow}><i className={styles.swatchLater} aria-hidden="true" />Talked later<b>{shown.talked_later}</b></span>
+          <span className={styles.tipRow}><i className={styles.swatchLater} aria-hidden="true" />Called back later<b>{shown.talked_later}</b></span>
           <span className={styles.tipRow}><i className={styles.swatchMissed} aria-hidden="true" />Not picked<b>{shown.not_picked}</b></span>
           <span className={styles.tipTotal}>
             {plural(shown.calls, "call")}
-            {shown.calls > 0 && ` · ${percent(shown.picked / shown.calls)} picked`}
           </span>
         </div>
       )}
@@ -450,7 +439,7 @@ function CallsChart({
       <div className={styles.srOnly}>
         <table>
           <caption>Calls by {granularity}</caption>
-          <thead><tr><th>When</th><th>Calls</th><th>Picked</th><th>Talked later</th><th>Not picked</th></tr></thead>
+          <thead><tr><th>When</th><th>Calls</th><th>Picked</th><th>Called back later</th><th>Not picked</th></tr></thead>
           <tbody>
             {series.map((slot) => (
               <tr key={slot.key}><td>{slotTitle(slot, granularity)}</td><td>{slot.calls}</td><td>{slot.picked}</td><td>{slot.talked_later}</td><td>{slot.not_picked}</td></tr>
@@ -592,7 +581,7 @@ function Heatmap({ cells }: { cells: CallAnalytics["heatmap"] }) {
       <div className={styles.heatFoot}>
         <span className={styles.heatReadout} aria-live="polite">
           {hover && shown
-            ? `${WEEKDAYS[hover.weekday]} ${hourName(hover.hour)}–${hourName((hover.hour + 1) % 24)} · ${plural(shown.calls, "call")}${shown.calls ? ` · ${percent(shown.picked / shown.calls)} picked` : ""}`
+            ? `${WEEKDAYS[hover.weekday]} ${hourName(hover.hour)}–${hourName((hover.hour + 1) % 24)} · ${plural(shown.calls, "call")}${shown.calls ? ` · ${shown.picked} picked` : ""}`
             : busiest && busiest.calls > 0
               ? `Busiest: ${WEEKDAYS[busiest.weekday]} ${hourName(busiest.hour)} · ${plural(busiest.calls, "call")}`
               : "No calls in this range"}
@@ -630,17 +619,9 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-function Meter({ rate }: { rate: number | null }) {
-  return (
-    <span className={styles.meter} aria-hidden="true">
-      <span className={styles.meterFill} style={{ width: `${Math.round((rate ?? 0) * 100)}%` }} />
-    </span>
-  );
-}
-
 const STATUS_META: Record<CallStatus, { label: string; className: string; icon: LucideIcon }> = {
   picked: { label: "Picked", className: "statusPicked", icon: PhoneCall },
-  talked_later: { label: "Talked later", className: "statusLater", icon: PhoneCall },
+  talked_later: { label: "Called back later", className: "statusLater", icon: PhoneCall },
   not_answered: { label: "No answer", className: "statusMissed", icon: PhoneOff },
   missed: { label: "Missed", className: "statusMissed", icon: PhoneMissed },
   declined: { label: "Declined", className: "statusMissed", icon: PhoneOff },
@@ -660,16 +641,17 @@ function Avatar({ name }: { name: string }) {
 /*  Staff table                                                               */
 /* ------------------------------------------------------------------------ */
 
-type SortKey = "name" | "calls" | "picked" | "not_picked" | "pickup_rate" | "talk_sec" | "missed" | "callbacks_overdue" | "last_call_at";
+type SortKey = "name" | "calls" | "picked" | "not_picked" | "outgoing" | "talk_sec" | "talked_later" | "missed" | "callbacks_overdue" | "last_call_at";
 
 const SORTS: { key: SortKey; label: string; numeric: boolean }[] = [
   { key: "name", label: "Staff", numeric: false },
   { key: "calls", label: "Calls", numeric: true },
+  { key: "outgoing", label: "Outgoing", numeric: true },
   { key: "picked", label: "Picked", numeric: true },
   { key: "not_picked", label: "Not picked", numeric: true },
-  { key: "pickup_rate", label: "Pick-up rate", numeric: true },
-  { key: "talk_sec", label: "Talk time", numeric: true },
+  { key: "talked_later", label: "Called back later", numeric: true },
   { key: "missed", label: "Missed", numeric: true },
+  { key: "talk_sec", label: "Talk time", numeric: true },
   { key: "callbacks_overdue", label: "Callbacks overdue", numeric: true },
   { key: "last_call_at", label: "Last call", numeric: true },
 ];
@@ -677,7 +659,6 @@ const SORTS: { key: SortKey; label: string; numeric: boolean }[] = [
 function sortValue(row: CallStaffRow, key: SortKey): number | string {
   if (key === "name") return row.name.toLowerCase();
   if (key === "last_call_at") return row.last_call_at ? new Date(row.last_call_at).getTime() : -1;
-  if (key === "pickup_rate") return row.pickup_rate ?? -1;
   return row[key];
 }
 
@@ -698,6 +679,183 @@ function PhoneState({ row }: { row: CallStaffRow }) {
       <i className={styles.dotOff} aria-hidden="true" />
       <span className={styles.quiet}>{row.device_status === "revoked" ? "Unlinked" : "No phone"}</span>
     </span>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/*  The call log: one row a person, their calls underneath                    */
+/* ------------------------------------------------------------------------ */
+
+function Contact({
+  candidate,
+  name,
+  phone,
+  onOpenCandidate,
+}: {
+  candidate: CallLogRow["candidate"];
+  name: string | null;
+  phone: string;
+  onOpenCandidate?: (candidateId: string) => void;
+}) {
+  return (
+    <span className={styles.contact}>
+      {candidate && onOpenCandidate ? (
+        <button
+          type="button"
+          className={styles.link}
+          onClick={(event) => { event.stopPropagation(); onOpenCandidate(candidate.id); }}
+        >
+          {candidate.name}
+        </button>
+      ) : (
+        <strong>{candidate?.name || name || phone || "Unknown number"}</strong>
+      )}
+      {(candidate || name) && <small>{phone}</small>}
+    </span>
+  );
+}
+
+function StatusBadge({ row }: { row: CallLogRow }) {
+  const status = STATUS_META[row.status];
+  const Icon = status.icon;
+  const later = row.talked_later_at ? stamp(row.talked_later_at) : null;
+  return (
+    <span
+      className={`${styles.status} ${styles[status.className]}`}
+      title={later ? `Not picked at first, then talked to on ${later.day}, ${later.time}` : undefined}
+    >
+      <Icon size={12} aria-hidden="true" />
+      {status.label}
+    </span>
+  );
+}
+
+function Notes({ text }: { text: string | null }) {
+  return text ? <span title={text}>{text}</span> : <span className={styles.quiet}>—</span>;
+}
+
+/** What became of the calls one way. The three add up to the card's number. */
+function waySplit(picked: number, notPicked: number, later: number): string {
+  const count = (value: number) => value.toLocaleString("en-IN");
+  return `${count(picked)} picked · ${count(notPicked)} not picked · ${count(later)} called back later`;
+}
+
+/** One call. `nested` sits under the person it belongs to, so it does not name them again. */
+function CallRow({
+  row,
+  nested = false,
+  playing,
+  onPlay,
+  onOpenCandidate,
+}: {
+  row: CallLogRow;
+  nested?: boolean;
+  playing: string | null;
+  onPlay: (id: string | null) => void;
+  onOpenCandidate?: (candidateId: string) => void;
+}) {
+  const at = stamp(row.started_at);
+  const direction = directionOf(row.direction);
+  const DirectionIcon = direction.icon;
+  return (
+    <tr className={nested ? styles.nestedRow : undefined}>
+      <td className={styles.toggleCell} />
+      <td><span className={styles.when}>{at.day}<small>{at.time}</small></span></td>
+      <td><span className={styles.staffCell}><Avatar name={row.user_name} />{row.user_name || "—"}</span></td>
+      <td>
+        {!nested && (
+          <Contact candidate={row.candidate} name={row.contact_name} phone={row.phone_number} onOpenCandidate={onOpenCandidate} />
+        )}
+      </td>
+      <td><span className={styles.direction}><DirectionIcon size={13} aria-hidden="true" />{direction.label}</span></td>
+      <td><StatusBadge row={row} /></td>
+      <td className={styles.num}>{row.duration_sec ? clock(row.duration_sec) : <span className={styles.quiet}>—</span>}</td>
+      <td>{row.outcome_label ?? <span className={styles.quiet}>—</span>}</td>
+      <td className={styles.notes}><Notes text={row.notes} /></td>
+      <td>
+        {!row.has_recording ? (
+          <span className={styles.quiet}>—</span>
+        ) : playing === row.id ? (
+          <span className={styles.player}>
+            <audio src={callRecordingUrl(row.id)} controls autoPlay onEnded={() => onPlay(null)} />
+            <button type="button" className="ds-act" aria-label="Close the player" onClick={() => onPlay(null)}>
+              <Pause size={13} />
+            </button>
+          </span>
+        ) : (
+          <button type="button" className={`ds-ghost-btn is-sm ${styles.playBtn}`} onClick={() => onPlay(row.id)}>
+            <Play size={12} /> Play
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+const STATUS_ORDER: CallStatus[] = ["picked", "talked_later", "not_answered", "missed", "declined"];
+
+/** Everyone the team spoke to more than once: the latest call, and the whole count behind it. */
+function PersonRow({
+  person,
+  open,
+  onToggle,
+  onOpenCandidate,
+}: {
+  person: CallLogPerson;
+  open: boolean;
+  onToggle: () => void;
+  onOpenCandidate?: (candidateId: string) => void;
+}) {
+  const latest = person.calls[0];
+  const at = stamp(latest.started_at);
+  const name = latest.candidate?.name || person.contact_name || latest.phone_number || "this number";
+  const others = person.staff.slice(1);
+  const ways = [person.outgoing && `${person.outgoing} out`, person.incoming && `${person.incoming} in`].filter(Boolean);
+  const results = STATUS_ORDER.flatMap((status) => {
+    const count = person.statuses[status];
+    return count ? [`${count} ${STATUS_META[status].label.toLowerCase()}`] : [];
+  });
+  return (
+    <tr className={`is-clickable ${open ? styles.rowOn : ""}`} onClick={onToggle}>
+      <td className={styles.toggleCell}>
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-expanded={open}
+          aria-label={`${open ? "Hide" : "Show"} the ${person.count} calls with ${name}`}
+          onClick={(event) => { event.stopPropagation(); onToggle(); }}
+        >
+          <ChevronRight size={15} className={open ? styles.toggleOpen : undefined} aria-hidden="true" />
+        </button>
+      </td>
+      <td><span className={styles.when}>{at.day}<small>{at.time}</small></span></td>
+      <td>
+        <span className={styles.staffCell} title={person.staff.map((member) => member.name).join(", ")}>
+          <Avatar name={latest.user_name} />
+          <span>
+            {latest.user_name || "—"}
+            {others.length > 0 && <small className={styles.sub}>and {others.length === 1 ? others[0].name : `${others.length} others`}</small>}
+          </span>
+        </span>
+      </td>
+      <td><Contact candidate={latest.candidate} name={person.contact_name} phone={latest.phone_number} onOpenCandidate={onOpenCandidate} /></td>
+      <td className={styles.nowrap}>
+        <strong>{plural(person.count, "call")}</strong>
+        <small className={styles.sub}>{ways.join(" · ")}</small>
+      </td>
+      <td>
+        <StatusBadge row={latest} />
+        <small className={styles.sub}>{results.join(" · ")}</small>
+      </td>
+      <td className={styles.num}>
+        {person.talk_sec ? <>{clock(person.talk_sec)}<small className={styles.sub}>in total</small></> : <span className={styles.quiet}>—</span>}
+      </td>
+      <td>{person.outcome_label ?? <span className={styles.quiet}>—</span>}</td>
+      <td className={styles.notes}><Notes text={person.notes} /></td>
+      <td className={styles.nowrap}>
+        {person.recordings ? plural(person.recordings, "recording") : <span className={styles.quiet}>—</span>}
+      </td>
+    </tr>
   );
 }
 
@@ -729,18 +887,20 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
   /** Everyone who can carry a phone, kept from the last whole-team read for the person picker. */
   const [roster, setRoster] = useState<{ id: string; name: string; calls: number }[]>([]);
 
-  const [sort, setSort] = useRouteState<{ key: SortKey; desc: boolean }>("calls.sort", { key: "calls", desc: true });
+  const [sort, setSort] = useRouteState<{ key: SortKey; desc: boolean }>("calls.staffSort", { key: "calls", desc: true });
 
   const [logStatus, setLogStatus] = useRouteState<LogStatus>("calls.logStatus", "");
   const [logDirection, setLogDirection] = useRouteState<LogDirection>("calls.logDirection", "");
   const [logOutcome, setLogOutcome] = useRouteState("calls.logOutcome", "");
   const [search, setSearch] = useRouteState("calls.search", "");
   const [query, setQuery] = useRouteState("calls.query", "");
-  const [page, setPage] = useRouteState("calls.page", 0);
-  const [log, setLog] = useState<{ total: number; items: CallLogRow[] } | null>(null);
+  const [page, setPage] = useRouteState("calls.peoplePage", 0);
+  const [log, setLog] = useState<CallLogPeople | null>(null);
   const [logLoadedKey, setLogLoadedKey] = useState<string | null>(null);
   const [logError, setLogError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  /** The people whose calls are opened out in the log, by `CallLogPerson.key`. */
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const logRef = useRef<HTMLElement>(null);
   /** Whose WhatsApp the staff report goes to; null until known, or when there is nobody to send it to. */
   const [reportTo, setReportTo] = useState<CallReportRecipient | null>(null);
@@ -805,7 +965,7 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
 
   useEffect(() => {
     let cancelled = false;
-    getCallLogAPI(filters, LOG_PAGE, page * LOG_PAGE)
+    getCallLogPeopleAPI(filters, LOG_PAGE, page * LOG_PAGE)
       .then((response) => {
         if (cancelled) return;
         setLog(response);
@@ -843,6 +1003,14 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
     // From one person to the next is the same step: Back is the whole team.
     setUserId(id, { keepScroll: true, replace: Boolean(userId && id) });
     setPage(0);
+  };
+
+  const togglePerson = (key: string) => {
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   };
 
   const showInLog = (patch: { status?: LogStatus; outcome?: string }) => {
@@ -894,9 +1062,9 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
 
   const reasons: RankedRow[] = totals
     ? [
-        { key: "not_answered", label: "No answer", count: totals.not_answered, hint: "Outgoing calls that rang out" },
+        { key: "not_answered", label: "No answer", count: totals.not_answered, hint: "Outgoing, and nobody has talked to them since" },
         { key: "missed", label: "Missed", count: totals.missed, hint: "Incoming, and nobody has talked to them since" },
-        { key: "declined", label: "Declined", count: totals.declined, hint: "Calls rejected on the handset" },
+        { key: "declined", label: "Declined", count: totals.declined, hint: "Rejected on the handset, and nobody has talked to them since" },
       ].sort((a, b) => b.count - a.count)
     : [];
 
@@ -1067,7 +1235,23 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
             foot={`${t.outgoing.toLocaleString("en-IN")} outgoing · ${t.incoming.toLocaleString("en-IN")} incoming`}
           />
           <Kpi
+            icon={PhoneOutgoing}
+            label="Outgoing calls"
+            value={t.outgoing.toLocaleString("en-IN")}
+            delta={countDelta(t.outgoing, p.outgoing, null)}
+            compare={compare}
+            foot={waySplit(t.outgoing_picked, t.outgoing_not_picked, t.outgoing_talked_later)}
+          />
+          <Kpi
             icon={PhoneIncoming}
+            label="Incoming calls"
+            value={t.incoming.toLocaleString("en-IN")}
+            delta={countDelta(t.incoming, p.incoming, null)}
+            compare={compare}
+            foot={waySplit(t.incoming_picked, t.incoming_not_picked, t.incoming_talked_later)}
+          />
+          <Kpi
+            icon={CheckCircle2}
             label="Picked"
             tone="picked"
             value={t.picked.toLocaleString("en-IN")}
@@ -1075,25 +1259,36 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
             compare={compare}
             foot="Connected, with any talk time"
           />
+          {/* The next three carry no change on the period before: its calls have had
+              longer to be followed up, so this period would always look worse. */}
           <Kpi
             icon={PhoneMissed}
             label="Not picked"
             tone="missed"
             value={t.not_picked.toLocaleString("en-IN")}
-            delta={countDelta(t.not_picked, p.not_picked, false)}
             compare={compare}
             foot={`${t.not_answered} no answer · ${t.missed} missed · ${t.declined} declined`}
           />
           <Kpi
-            icon={Percent}
-            label="Pick-up rate"
-            value={percent(t.pickup_rate)}
-            delta={rateDelta(t.pickup_rate, p.pickup_rate)}
+            icon={PhoneCall}
+            label="Called back later"
+            tone="later"
+            value={t.talked_later.toLocaleString("en-IN")}
             compare={compare}
-            foot={t.calls ? `${t.picked} of ${plural(t.calls, "call")} connected` : "No calls in this range"}
-          >
-            <Meter rate={t.pickup_rate} />
-          </Kpi>
+            foot={
+              t.avg_return_min !== null
+                ? `Not picked at first, then talked to · after ${waitSpan(t.avg_return_min)} on average`
+                : "Not picked at first, then talked to"
+            }
+          />
+          <Kpi
+            icon={TriangleAlert}
+            label="Missed"
+            tone={t.missed > 0 ? "alert" : undefined}
+            value={t.missed.toLocaleString("en-IN")}
+            compare={compare}
+            foot={t.missed ? "They rang, and nobody has talked to them since" : "Nobody is waiting for a call back"}
+          />
           <Kpi
             icon={Clock3}
             label="Talk time"
@@ -1101,18 +1296,6 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
             delta={countDelta(t.talk_sec, p.talk_sec, true)}
             compare={compare}
             foot={t.avg_talk_sec !== null ? `${clock(t.avg_talk_sec)} average · ${clock(t.longest_sec)} longest` : "No connected calls"}
-          />
-          <Kpi
-            icon={TriangleAlert}
-            label="Still missed"
-            tone={t.missed > 0 ? "alert" : undefined}
-            value={t.missed.toLocaleString("en-IN")}
-            compare={compare}
-            foot={
-              t.talked_later + t.missed === 0
-                ? "No missed calls in this range"
-                : `${t.talked_later} talked later${t.avg_return_min !== null ? ` · in ${waitSpan(t.avg_return_min)} on average` : ""}`
-            }
           />
         </ul>
 
@@ -1127,7 +1310,7 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
             </div>
             <div className={styles.legend} aria-hidden="true">
               <span><i className={styles.swatchPicked} />Picked</span>
-              <span><i className={styles.swatchLater} />Talked later</span>
+              <span><i className={styles.swatchLater} />Called back later</span>
               <span><i className={styles.swatchMissed} />Not picked</span>
             </div>
           </div>
@@ -1220,21 +1403,16 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
                     </td>
                     <td><PhoneState row={row} /></td>
                     <td className={styles.num}>{row.calls}</td>
+                    <td className={styles.num}>{row.outgoing}</td>
                     <td className={styles.num}>{row.picked}</td>
                     <td className={styles.num}>{row.not_picked}</td>
-                    <td>
-                      <span className={styles.rateCell}>
-                        <Meter rate={row.pickup_rate} />
-                        <b>{percent(row.pickup_rate)}</b>
-                      </span>
+                    <td className={styles.num}>{row.talked_later}</td>
+                    <td className={styles.num}>
+                      {row.missed > 0 ? <span className={styles.alertNum}>{row.missed}</span> : 0}
                     </td>
                     <td className={styles.num}>
                       {talkTime(row.talk_sec)}
                       {row.avg_talk_sec !== null && <small className={styles.sub}>{clock(row.avg_talk_sec)} avg</small>}
-                    </td>
-                    <td className={styles.num}>
-                      {row.missed > 0 ? <span className={styles.alertNum}>{row.missed}</span> : 0}
-                      {row.talked_later > 0 && <small className={styles.sub}>{row.talked_later} talked later</small>}
                     </td>
                     <td className={styles.num}>
                       {row.callbacks_overdue > 0 ? <span className={styles.alertNum}>{row.callbacks_overdue}</span> : 0}
@@ -1280,7 +1458,7 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
                 <span>
                   {t.missed
                     ? "Only missed calls from hidden numbers are left, and those cannot be called back."
-                    : t.talked_later
+                    : t.incoming_talked_later
                       ? "The team has talked to everyone whose call was missed in this range."
                       : "No missed calls in this range."}
                 </span>
@@ -1329,7 +1507,8 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
           <div>
             <h2 className="ds-panel-title">Call log</h2>
             <p className="ds-panel-sub">
-              {log ? plural(log.total, "call") : "Every call"} in this range{userId ? ` for ${personName}` : ""}, newest first.
+              {log ? `${plural(log.calls, "call")} with ${log.total.toLocaleString("en-IN")} ${log.total === 1 ? "person" : "people"}` : "Every call"}
+              {" "}in this range{userId ? ` for ${personName}` : ""}, latest first. Open a row to see each call.
               {logLoading && " Loading…"}
             </p>
           </div>
@@ -1353,7 +1532,7 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
               options={[
                 { value: "", label: "Any result" },
                 { value: "picked", label: "Picked" },
-                { value: "talked_later", label: "Talked later" },
+                { value: "talked_later", label: "Called back later" },
                 { value: "not_picked", label: "Not picked" },
                 { value: "not_answered", label: "No answer" },
                 { value: "missed", label: "Missed" },
@@ -1396,10 +1575,11 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
             <table className={`ds-table is-ruled ${styles.logTable}`}>
               <thead>
                 <tr>
+                  <th aria-label="Show calls" className={styles.toggleCell} />
                   <th>When</th>
                   <th>Staff</th>
                   <th>Contact</th>
-                  <th>Type</th>
+                  <th>Calls</th>
                   <th>Result</th>
                   <th className={styles.num}>Duration</th>
                   <th>Outcome</th>
@@ -1408,72 +1588,24 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
                 </tr>
               </thead>
               <tbody>
-                {(log?.items ?? []).map((row) => {
-                  const at = stamp(row.started_at);
-                  const status = STATUS_META[row.status];
-                  const direction = directionOf(row.direction);
-                  const DirectionIcon = direction.icon;
-                  const StatusIcon = status.icon;
+                {(log?.items ?? []).map((person) => {
+                  const isOpen = open.has(person.key);
+                  const cells = { playing, onPlay: setPlaying, onOpenCandidate };
+                  if (person.count === 1) return <CallRow key={person.key} row={person.calls[0]} {...cells} />;
                   return (
-                    <tr key={row.id}>
-                      <td>
-                        <span className={styles.when}>{at.day}<small>{at.time}</small></span>
-                      </td>
-                      <td>
-                        <span className={styles.staffCell}><Avatar name={row.user_name} />{row.user_name || "—"}</span>
-                      </td>
-                      <td>
-                        <span className={styles.contact}>
-                          {row.candidate ? (
-                            onOpenCandidate ? (
-                              <button type="button" className={styles.link} onClick={() => onOpenCandidate(row.candidate!.id)}>
-                                {row.candidate.name}
-                              </button>
-                            ) : (
-                              <strong>{row.candidate.name}</strong>
-                            )
-                          ) : (
-                            <strong>{row.contact_name || row.phone_number || "Unknown number"}</strong>
-                          )}
-                          {(row.candidate || row.contact_name) && <small>{row.phone_number}</small>}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={styles.direction}><DirectionIcon size={13} aria-hidden="true" />{direction.label}</span>
-                      </td>
-                      <td>
-                        <span
-                          className={`${styles.status} ${styles[status.className]}`}
-                          title={row.talked_later_at ? `Missed, then talked to on ${stamp(row.talked_later_at).day}, ${stamp(row.talked_later_at).time}` : undefined}
-                        >
-                          <StatusIcon size={12} aria-hidden="true" />
-                          {status.label}
-                        </span>
-                      </td>
-                      <td className={styles.num}>{row.duration_sec ? clock(row.duration_sec) : <span className={styles.quiet}>—</span>}</td>
-                      <td>{row.outcome_label ?? <span className={styles.quiet}>—</span>}</td>
-                      <td className={styles.notes}>
-                        {row.notes ? <span title={row.notes}>{row.notes}</span> : <span className={styles.quiet}>—</span>}
-                      </td>
-                      <td>
-                        {row.has_recording ? (
-                          playing === row.id ? (
-                            <span className={styles.player}>
-                              <audio src={callRecordingUrl(row.id)} controls autoPlay onEnded={() => setPlaying(null)} />
-                              <button type="button" className="ds-act" aria-label="Close the player" onClick={() => setPlaying(null)}>
-                                <Pause size={13} />
-                              </button>
-                            </span>
-                          ) : (
-                            <button type="button" className={`ds-ghost-btn is-sm ${styles.playBtn}`} onClick={() => setPlaying(row.id)}>
-                              <Play size={12} /> Play
-                            </button>
-                          )
-                        ) : (
-                          <span className={styles.quiet}>—</span>
-                        )}
-                      </td>
-                    </tr>
+                    <Fragment key={person.key}>
+                      <PersonRow person={person} open={isOpen} onToggle={() => togglePerson(person.key)} onOpenCandidate={onOpenCandidate} />
+                      {isOpen && person.calls.map((row) => <CallRow key={row.id} row={row} nested {...cells} />)}
+                      {isOpen && person.count > person.calls.length && (
+                        <tr className={styles.nestedRow}>
+                          <td />
+                          <td colSpan={9} className={styles.quiet}>
+                            Showing the latest {person.calls.length} of {person.count.toLocaleString("en-IN")} calls. Pick a shorter
+                            range, or export the CSV, for the rest.
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1484,7 +1616,7 @@ export default function CallTrackingScreen({ onOpenCandidate, onToast }: CallTra
         {log && log.total > LOG_PAGE && (
           <div className={styles.pager}>
             <span className={styles.quiet}>
-              {page * LOG_PAGE + 1}–{Math.min(log.total, (page + 1) * LOG_PAGE)} of {log.total.toLocaleString("en-IN")}
+              {page * LOG_PAGE + 1}–{Math.min(log.total, (page + 1) * LOG_PAGE)} of {log.total.toLocaleString("en-IN")} people
             </span>
             <button type="button" className="ds-ghost-btn is-sm" disabled={page === 0} onClick={() => setPage((current) => current - 1)}>
               <ChevronLeft size={14} /> Newer

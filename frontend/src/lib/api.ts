@@ -2299,7 +2299,7 @@ export function listTasksAPI(): Promise<CallbackTasksResponse> {
 /* ------------------------------------------------------------------------ */
 
 /** Why a call did or did not connect. Shared by the profile and Call Tracking. */
-/** `talked_later`: missed at first, then someone on the team talked to that number. */
+/** `talked_later`: did not connect at first, then someone on the team talked to that number. */
 export type CallStatus = "picked" | "talked_later" | "not_answered" | "missed" | "declined";
 export type CallDirection = "outgoing" | "incoming" | "missed" | "rejected" | "unknown";
 
@@ -2375,7 +2375,7 @@ export function callRecordingUrl(callId: string): string {
 export interface CallFigures {
   calls: number;
   picked: number;
-  /** Missed at first, then talked to: counted here and no longer as missed. */
+  /** Did not connect at first, then talked to: counted here and no longer as not picked. */
   talked_later: number;
   not_picked: number;
   not_answered: number;
@@ -2383,7 +2383,14 @@ export interface CallFigures {
   missed: number;
   declined: number;
   outgoing: number;
+  /** Each way's calls = picked + talked later + not picked, as for all calls. */
+  outgoing_picked: number;
+  outgoing_talked_later: number;
+  outgoing_not_picked: number;
   incoming: number;
+  incoming_picked: number;
+  incoming_talked_later: number;
+  incoming_not_picked: number;
   /** picked / calls, 0..1; null with no calls. */
   pickup_rate: number | null;
   talk_sec: number;
@@ -2394,7 +2401,7 @@ export interface CallFigures {
 }
 
 export interface MissedFigures {
-  /** Minutes from a missed call to the conversation that settled it, on average. */
+  /** Minutes from a call that did not connect to the conversation that settled it, on average. */
   avg_return_min: number | null;
 }
 
@@ -2473,12 +2480,39 @@ export interface CallLogRow {
   candidate: CallCandidateRef | null;
   duration_sec: number;
   status: CallStatus;
-  /** When the team first talked to this number after missing it. */
+  /** When the team first talked to this number after a call that did not connect. */
   talked_later_at: string | null;
   outcome: string | null;
   outcome_label: string | null;
   notes: string | null;
   has_recording: boolean;
+}
+
+/** Every call in the log with one phone number, as one row. A hidden number's calls each stand alone. */
+export interface CallLogPerson {
+  key: string;
+  count: number;
+  outgoing: number;
+  incoming: number;
+  statuses: Partial<Record<CallStatus, number>>;
+  talk_sec: number;
+  recordings: number;
+  /** Who on the team was on these calls, the latest first. */
+  staff: { user_id: string; name: string }[];
+  contact_name: string | null;
+  /** The latest outcome and the latest note among the calls. */
+  outcome: string | null;
+  outcome_label: string | null;
+  notes: string | null;
+  /** Newest first. Stops at 100; the figures above count every call. */
+  calls: CallLogRow[];
+}
+
+/** `total` counts people, `calls` the calls behind them. */
+export interface CallLogPeople {
+  total: number;
+  calls: number;
+  items: CallLogPerson[];
 }
 
 export interface CallLogFilters {
@@ -2503,8 +2537,8 @@ export function getCallAnalyticsAPI(params: { date_from: string; date_to: string
   return request<CallAnalytics>(`/api/calls/analytics?${callQuery(params)}`, { cache: "no-store" });
 }
 
-export function getCallLogAPI(filters: CallLogFilters, limit: number, skip: number): Promise<{ total: number; items: CallLogRow[] }> {
-  return request(`/api/calls/log?${callQuery({ ...filters, limit, skip })}`, { cache: "no-store" });
+export function getCallLogPeopleAPI(filters: CallLogFilters, limit: number, skip: number): Promise<CallLogPeople> {
+  return request(`/api/calls/log/people?${callQuery({ ...filters, limit, skip })}`, { cache: "no-store" });
 }
 
 /** The filtered call log as a CSV download link. */

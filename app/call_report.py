@@ -5,8 +5,9 @@
     POST /api/calls/report/send       send it to their WhatsApp now
 
 Super Admin only, like the Call Tracking page it summarises. The figures are
-that page's own (`app.call_analytics`): a missed call the team has since talked
-to counts as talked later, not as missed.
+that page's own (`app.call_analytics`): a call that did not connect, to or from
+someone the team has since talked to, counts as talked later and not as missed,
+not answered or declined.
 
 It also goes out by itself once a day (`run_forever`): the day before, complete
 from midnight to midnight, at `settings.call_report_hour` Indian time. A day
@@ -185,8 +186,8 @@ def _html(report: dict, made_at: datetime) -> str:
   <tr class='total'><td>All staff</td>{_cells(totals)}</tr>
 </table>
 <p class='notes'><b>Missed</b>: the person rang, nobody answered, and nobody has talked to them since.
-<b>Talked later</b>: missed at first, then someone on the team talked to them, so it no longer counts as missed.
-<b>No answer</b>: staff dialled and the person did not pick up. <b>Pick-up</b>: picked calls out of all calls.</p>
+<b>Talked later</b>: the call did not connect, then someone on the team talked to them, so it no longer counts as missed, no answer or declined.
+<b>No answer</b>: staff dialled, the person did not pick up, and nobody has talked to them since. <b>Pick-up</b>: picked calls out of all calls.</p>
 """
 
 
