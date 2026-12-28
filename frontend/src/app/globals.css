@@ -18799,6 +18799,7 @@ a.um-phone:hover {
    column per workload reading. Numeric columns are right-aligned so differences
    can be compared vertically without hunting across cards. */
 .staff-roster-table-wrap {
+  container: staff-roster / inline-size;
   border-radius: 14px;
 }
 
@@ -18806,7 +18807,7 @@ a.um-phone:hover {
    sized in px. As percentages, Actions came out narrower than its three buttons
    and they spilled over Status. Team member has no width and takes the slack. */
 .ds-table.staff-roster-table {
-  min-width: 1475px;
+  min-width: 0;
   table-layout: fixed;
 }
 
@@ -18897,6 +18898,168 @@ a.um-phone:hover {
 
 .staff-roster-table .is-bucket td {
   background: var(--tint-1);
+}
+
+.staff-inline-phone {
+  display: none;
+}
+
+.staff-roster-table .ds-status i {
+  flex: none;
+}
+
+/* The directory never pans sideways: it gives up width in steps instead,
+   measured on the table's own frame so the collapsible rail is accounted for.
+   First the three buttons stack inside the height the row already has. */
+@container staff-roster (max-width: 1470px) {
+  .staff-roster-table th:nth-child(7) { width: 168px; }
+  .staff-roster-table th:nth-child(8) { width: 150px; }
+  .staff-roster-table th:nth-child(9) { width: 165px; }
+
+  .staff-roster-table .staff-status-cell .ds-status {
+    white-space: normal;
+  }
+
+  .staff-roster-table .staff-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+
+  .staff-roster-table .staff-actions > :nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  .staff-roster-table .staff-actions > :nth-child(3) {
+    grid-area: 1 / 2;
+  }
+
+  .staff-roster-table .staff-actions > button {
+    justify-content: center;
+  }
+}
+
+/* Then the phone number moves under the name and Contact goes. */
+@container staff-roster (max-width: 1240px) {
+  .staff-roster-table th:nth-child(2),
+  .staff-roster-table .staff-contact-cell {
+    display: none;
+  }
+
+  .staff-roster-table .staff-inline-phone {
+    display: inline-flex;
+    align-self: flex-start;
+    font-size: 0.8rem;
+  }
+
+  .ds-table.staff-roster-table th,
+  .ds-table.staff-roster-table td {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+
+  .staff-roster-table th:nth-child(3),
+  .staff-roster-table th:nth-child(4),
+  .staff-roster-table th:nth-child(5),
+  .staff-roster-table th:nth-child(6) { width: 78px; }
+  .staff-roster-table th:nth-child(7) { width: 162px; }
+  .staff-roster-table th:nth-child(8) { width: 128px; }
+  .staff-roster-table th:nth-child(9) { width: 155px; }
+}
+
+/* Small laptops: the percentage drops under its fraction. */
+@container staff-roster (max-width: 1020px) {
+  .ds-table.staff-roster-table th,
+  .ds-table.staff-roster-table td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .staff-roster-table th:nth-child(3),
+  .staff-roster-table th:nth-child(4),
+  .staff-roster-table th:nth-child(5),
+  .staff-roster-table th:nth-child(6) { width: 72px; }
+  .staff-roster-table th:nth-child(7) { width: 118px; }
+  .staff-roster-table th:nth-child(8) { width: 118px; }
+  .staff-roster-table th:nth-child(9) { width: 150px; }
+
+  .staff-roster-table .staff-progress-line {
+    flex-wrap: wrap;
+    gap: 0 0.6rem;
+  }
+}
+
+/* Too narrow for columns at all: each person becomes a block. */
+@container staff-roster (max-width: 860px) {
+  .ds-table.staff-roster-table,
+  .staff-roster-table tbody {
+    display: block;
+  }
+
+  .staff-roster-table thead {
+    display: none;
+  }
+
+  .staff-roster-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem 0.5rem;
+    padding: 0.9rem;
+    border-bottom: 1px solid var(--border-main);
+  }
+
+  .staff-roster-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .ds-table.staff-roster-table tbody td {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .ds-table.staff-roster-table tbody td.is-num {
+    grid-column: auto;
+  }
+
+  .staff-roster-table td.is-num::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 500;
+  }
+
+  .staff-roster-table tbody tr.is-bucket {
+    background: var(--tint-1);
+  }
+
+  .staff-roster-table .is-bucket td {
+    background: none;
+  }
+
+  .staff-roster-table td.staff-progress-cell.is-blank {
+    display: none;
+  }
+
+  .staff-roster-table .staff-table-status {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .staff-roster-table .staff-actions {
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  .staff-roster-table tbody tr.is-overdue {
+    box-shadow: inset 3px 0 0 var(--error-ink);
+  }
+
+  .staff-roster-table tbody tr.is-overdue td:first-child {
+    box-shadow: none;
+  }
 }
 
 /* --- one queue, opened from a roster row ---------------------------------- */

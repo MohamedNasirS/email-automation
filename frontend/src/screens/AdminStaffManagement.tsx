@@ -917,10 +917,21 @@ export default function AdminStaffManagement({
                               Staff ID · {member.staff_code || `STF-${member.id.slice(-12).toUpperCase()}`}
                             </small>
                             <small>{member.email}</small>
+                            {/* Stands in for the Contact column where the table is too narrow to hold it. */}
+                            {member.phone && (
+                              <CallLink
+                                className="staff-table-phone staff-inline-phone"
+                                phone={member.phone}
+                                name={member.name || member.email}
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <Phone size={13} /> {member.phone}
+                              </CallLink>
+                            )}
                           </span>
                         </span>
                       </td>
-                      <td>
+                      <td className="staff-contact-cell">
                         {member.phone ? (
                           <CallLink
                             className="staff-table-phone"
@@ -934,12 +945,12 @@ export default function AdminStaffManagement({
                           <span className="ds-quiet">No number</span>
                         )}
                       </td>
-                      <td className="is-num">{formatInt(member.assigned)}</td>
-                      <td className={`is-num ${member.unviewed > 0 ? "is-warn" : ""}`}>
+                      <td className="is-num" data-label="Allocated">{formatInt(member.assigned)}</td>
+                      <td className={`is-num ${member.unviewed > 0 ? "is-warn" : ""}`} data-label="Unviewed">
                         {formatInt(member.unviewed)}
                       </td>
-                      <td className="is-num">{formatInt(member.pending)}</td>
-                      <td className={`is-num ${member.evaluated > 0 ? "is-good" : ""}`}>
+                      <td className="is-num" data-label="Pending">{formatInt(member.pending)}</td>
+                      <td className={`is-num ${member.evaluated > 0 ? "is-good" : ""}`} data-label="Judged">
                         {formatInt(member.evaluated)}
                       </td>
                       <td className="staff-progress-cell">
@@ -954,7 +965,7 @@ export default function AdminStaffManagement({
                           />
                         </span>
                       </td>
-                      <td>
+                      <td className="staff-status-cell">
                         <div className="staff-table-status">
                           <span className={`ds-status ${member.active ? "is-ok" : "is-neutral"}`}>
                             <i aria-hidden="true" /> {member.active ? "Active" : "Deactivated"}
@@ -1017,11 +1028,11 @@ export default function AdminStaffManagement({
                         <span className="ds-who-text"><strong>Unallocated</strong><small>Waiting for an owner</small></span>
                       </span>
                     </td>
-                    <td className="is-wrap">Not visible to staff until assigned</td>
-                    <td className="is-num">{formatInt(buckets.unallocated)}</td>
-                    <td className="is-num">—</td><td className="is-num">—</td><td className="is-num">—</td>
-                    <td>—</td>
-                    <td><span className="ds-status is-warn"><i aria-hidden="true" />Needs assignment</span></td>
+                    <td className="is-wrap staff-contact-cell">Not visible to staff until assigned</td>
+                    <td className="is-num" data-label="Allocated">{formatInt(buckets.unallocated)}</td>
+                    <td className="is-num" data-label="Unviewed">—</td><td className="is-num" data-label="Pending">—</td><td className="is-num" data-label="Judged">—</td>
+                    <td className="staff-progress-cell is-blank">—</td>
+                    <td className="staff-status-cell"><span className="ds-status is-warn"><i aria-hidden="true" />Needs assignment</span></td>
                     <td className="is-actions"><span className="ds-open">Open</span></td>
                   </tr>
                 )}
@@ -1034,11 +1045,11 @@ export default function AdminStaffManagement({
                         <span className="ds-who-text"><strong>Orphaned</strong><small>Owning account no longer exists</small></span>
                       </span>
                     </td>
-                    <td className="is-wrap">Reassign without losing the evaluation</td>
-                    <td className="is-num">{formatInt(buckets.orphaned)}</td>
-                    <td className="is-num">—</td><td className="is-num">—</td><td className="is-num">—</td>
-                    <td>—</td>
-                    <td><span className="ds-status is-bad"><i aria-hidden="true" />Needs re-homing</span></td>
+                    <td className="is-wrap staff-contact-cell">Reassign without losing the evaluation</td>
+                    <td className="is-num" data-label="Allocated">{formatInt(buckets.orphaned)}</td>
+                    <td className="is-num" data-label="Unviewed">—</td><td className="is-num" data-label="Pending">—</td><td className="is-num" data-label="Judged">—</td>
+                    <td className="staff-progress-cell is-blank">—</td>
+                    <td className="staff-status-cell"><span className="ds-status is-bad"><i aria-hidden="true" />Needs re-homing</span></td>
                     <td className="is-actions"><span className="ds-open">Open</span></td>
                   </tr>
                 )}
