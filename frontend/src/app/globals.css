@@ -18802,20 +18802,22 @@ a.um-phone:hover {
   border-radius: 14px;
 }
 
+/* Fixed layout ignores content, so every column whose content cannot shrink is
+   sized in px. As percentages, Actions came out narrower than its three buttons
+   and they spilled over Status. Team member has no width and takes the slack. */
 .ds-table.staff-roster-table {
-  min-width: 1280px;
+  min-width: 1475px;
   table-layout: fixed;
 }
 
-.staff-roster-table th:nth-child(1) { width: 19%; }
-.staff-roster-table th:nth-child(2) { width: 12%; }
+.staff-roster-table th:nth-child(2) { width: 180px; }
 .staff-roster-table th:nth-child(3),
 .staff-roster-table th:nth-child(4),
 .staff-roster-table th:nth-child(5),
-.staff-roster-table th:nth-child(6) { width: 7%; }
-.staff-roster-table th:nth-child(7) { width: 15%; }
-.staff-roster-table th:nth-child(8) { width: 12%; }
-.staff-roster-table th:nth-child(9) { width: 14%; }
+.staff-roster-table th:nth-child(6) { width: 90px; }
+.staff-roster-table th:nth-child(7) { width: 180px; }
+.staff-roster-table th:nth-child(8) { width: 175px; }
+.staff-roster-table th:nth-child(9) { width: 340px; }
 
 .staff-roster-table th.is-actions,
 .staff-roster-table td.is-actions {
