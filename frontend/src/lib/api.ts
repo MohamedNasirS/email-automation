@@ -2707,6 +2707,15 @@ export interface BotSuppressionNumber {
   created_at?: string;
 }
 
+/** A sender whose mail stays in the inbox: one address, or `@company.com` for a whole domain. */
+export interface EmailSuppression {
+  id: string;
+  sender: string;
+  label: string;
+  created_by?: string | null;
+  created_at?: string;
+}
+
 /** One row of "what does this job actually resolve to, per destination". */
 export interface CvMatrixRow {
   country: string;
@@ -2798,6 +2807,22 @@ export function deleteBotSuppressionNumberAPI(numberId: string): Promise<{ statu
   return request<{ status: string }>(`/bot-suppression-numbers/${numberId}`, {
     method: "DELETE",
   });
+}
+
+export function listEmailSuppressionsAPI(): Promise<{ items: EmailSuppression[] }> {
+  return request("/email-suppressions", { cache: "no-store" });
+}
+
+export function addEmailSuppressionAPI(sender: string, label = ""): Promise<{ item: EmailSuppression }> {
+  return request("/email-suppressions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sender, label }),
+  });
+}
+
+export function deleteEmailSuppressionAPI(id: string): Promise<{ status: string }> {
+  return request(`/email-suppressions/${id}`, { method: "DELETE" });
 }
 
 // ---- User management ------------------------------------------------------ //

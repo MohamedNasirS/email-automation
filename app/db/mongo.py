@@ -486,6 +486,7 @@ def ensure_indexes() -> None:
     from app.assignment.turns import ensure_turn_indexes
     from app.db.b2b_enquiries import ensure_b2b_indexes
     from app.db.bot_suppression_numbers import ensure_bot_suppression_indexes
+    from app.db.email_suppressions import ensure_email_suppression_indexes
     from app.db.general_queries import ensure_general_query_indexes
     from app.db.identity_records import ensure_identity_indexes
     from app.db.ingestion_state import ensure_ingestion_state_indexes
@@ -521,6 +522,7 @@ def ensure_indexes() -> None:
     ensure_general_query_indexes()
     ensure_turn_indexes()
     ensure_bot_suppression_indexes()
+    ensure_email_suppression_indexes()
     # The jobs and countries an admin edits, and the CV rules hanging off them.
     # Seeded here rather than by a migration script so a fresh database answers
     # the same questions a long-running one does — and seeding is additive, so

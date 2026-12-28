@@ -44,6 +44,10 @@ DELETED_SENTINEL = "__deleted__"
 # Like the deleted sentinel it can never match a real file.
 NOT_A_RESUME_SENTINEL = "__not_a_resume__"
 
+# The same for mail from a sender on the email suppression list. `detail` holds
+# the entry that covered it, so taking the entry off the list can free the mail.
+SENDER_SUPPRESSED_SENTINEL = "__sender_suppressed__"
+
 #: How many message ids go into one `$in`. Large enough that an ordinary
 #: mailbox is a single round trip, small enough that a very large one does
 #: not build a query document the server refuses.

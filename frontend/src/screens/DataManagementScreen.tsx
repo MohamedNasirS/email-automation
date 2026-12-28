@@ -13,8 +13,9 @@
  * country by country, and the job list marks which rows a candidate will
  * actually be shown.
  *
- * Five sections cover recruitment data, screening questions, the mobile
- * numbers that must never enter the bot's candidate conversation, the office
+ * Six sections cover recruitment data, screening questions, the mobile
+ * numbers that must never enter the bot's candidate conversation, the senders
+ * whose mail must stay in the inbox, the office
  * branches employees are grouped into, and the government holidays on which
  * no attendance is owed.
  */
@@ -29,6 +30,7 @@ import {
   Database,
   FileQuestion,
   Globe2,
+  MailX,
   Pencil,
   Plus,
   RefreshCw,
@@ -39,6 +41,7 @@ import {
 
 import {
   addBotSuppressionNumberAPI,
+  addEmailSuppressionAPI,
   createBranch,
   createHoliday,
   deleteBranch,
@@ -46,9 +49,11 @@ import {
   fetchBranches,
   fetchHolidays,
   deleteBotSuppressionNumberAPI,
+  deleteEmailSuppressionAPI,
   deleteJobQuestionAPI,
   listCountriesAPI,
   listBotSuppressionNumbersAPI,
+  listEmailSuppressionsAPI,
   listJobDesignationsAPI,
   listJobQuestionsAPI,
   retireCountryAPI,
@@ -59,6 +64,7 @@ import {
   type BotSuppressionNumber,
   type BuiltinHoliday,
   type CountryRow,
+  type EmailSuppression,
   type GovernmentHoliday,
   type JobDesignation,
   type JobQuestion,
@@ -79,7 +85,7 @@ import { useModalFocus } from "@/components/ui/useModalFocus";
  */
 const BOT_VISIBLE_ROWS = 9;
 
-type Section = "jobs" | "questions" | "suppression" | "branches" | "holidays";
+type Section = "jobs" | "questions" | "suppression" | "email-suppression" | "branches" | "holidays";
 
 interface Props {
   onActivity?: (message: string, type?: "info" | "success" | "error") => void;
@@ -317,7 +323,7 @@ export default function DataManagementScreen({ onActivity }: Props) {
         <div>
           <h1 className="ds-head-title">Data management</h1>
           <p className="ds-head-sub">
-            Recruitment choices, screening questions, CV rules, and bot suppression numbers.
+            Recruitment choices, screening questions, CV rules, and bot and email suppression.
           </p>
         </div>
 
@@ -346,6 +352,13 @@ export default function DataManagementScreen({ onActivity }: Props) {
               onClick={() => setSection("suppression")}
             >
               Bot suppression
+            </button>
+            <button
+              type="button"
+              className={`ds-seg-btn ${section === "email-suppression" ? "is-on" : ""}`}
+              onClick={() => setSection("email-suppression")}
+            >
+              Email suppression
             </button>
             <button
               type="button"
@@ -762,6 +775,8 @@ export default function DataManagementScreen({ onActivity }: Props) {
           )}
         </section>
       )}
+
+      {section === "email-suppression" && <EmailSuppressionPanel onActivity={onActivity} />}
 
       {section === "branches" && <BranchesPanel onActivity={onActivity} />}
 
@@ -1343,6 +1358,163 @@ function QuestionEditor({
   );
 }
 
+
+/**
+ * Senders whose mail the CRM never opens or files. A suppressed sender's
+ * resumes are not read either, which the text has to say: it is the cost.
+ */
+function EmailSuppressionPanel({ onActivity }: Props) {
+  const [items, setItems] = useState<EmailSuppression[] | null>(null);
+  const [sender, setSender] = useState("");
+  const [label, setLabel] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    listEmailSuppressionsAPI()
+      .then((result) => { if (live) setItems(result.items); })
+      .catch((err) => { if (live) setError(err instanceof Error ? err.message : String(err)); });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const add = async () => {
+    if (!sender.trim() || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const { item } = await addEmailSuppressionAPI(sender.trim(), label.trim());
+      setItems((current) => [item, ...(current ?? [])]);
+      setSender("");
+      setLabel("");
+      onActivity?.(`Mail from ${item.sender} will stay in the inbox`, "success");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not suppress the sender");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (item: EmailSuppression) => {
+    if (!window.confirm(
+      `Read mail from ${item.sender} for resumes again? Their recent unread mail will be read too.`,
+    )) return;
+    setError(null);
+    try {
+      await deleteEmailSuppressionAPI(item.id);
+      setItems((current) => (current ?? []).filter((row) => row.id !== item.id));
+      onActivity?.(`Mail from ${item.sender} will be read for resumes again`, "success");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the sender");
+    }
+  };
+
+  return (
+    <section className="db-card dm-panel">
+      <div className="db-card-head dm-panel-head">
+        <div className="dm-panel-title">
+          <MailX size={16} />
+          <div>
+            <h3 className="db-card-title">Email suppression</h3>
+            <p>Mail from these senders stays in the inbox, unread, and is never moved to Resumes.</p>
+          </div>
+        </div>
+      </div>
+      <div className="db-card-body">
+        <div className="db-card-sub">
+          Add one email address, or a whole company as @company.com. Resumes they send will not be
+          added as candidates. Mail already moved to Resumes stays there.
+        </div>
+        <div className="dm-suppression-add">
+          <label>
+            <span>Email or company domain</span>
+            <input
+              className="modal-input"
+              type="text"
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={sender}
+              onChange={(event) => setSender(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") void add(); }}
+              placeholder="accounts@company.com or @company.com"
+              maxLength={254}
+              disabled={saving}
+            />
+          </label>
+          <label>
+            <span>Label (optional)</span>
+            <input
+              className="modal-input"
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") void add(); }}
+              placeholder="Example: Travel agent"
+              maxLength={100}
+              disabled={saving}
+            />
+          </label>
+          <button
+            type="button"
+            className="db-btn is-primary"
+            onClick={() => void add()}
+            disabled={!sender.trim() || saving}
+          >
+            <Plus size={14} /> {saving ? "Adding…" : "Add sender"}
+          </button>
+        </div>
+        {error && <p className="sh-form-error" role="alert">{error}</p>}
+        {items && items.length > 0 && (
+          <div className="dm-table-frame">
+            <table className="dm-table is-register">
+              <thead>
+                <tr>
+                  <th>Sender</th>
+                  <th>Label</th>
+                  <th>Added by</th>
+                  <th className="is-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <span className="dm-primary-cell">
+                        <strong>{item.sender}</strong>
+                        {item.sender.startsWith("@") && <small>Everyone at this company</small>}
+                      </span>
+                    </td>
+                    <td>{item.label || "—"}</td>
+                    <td>{item.created_by || "—"}</td>
+                    <td className="is-actions">
+                      <button
+                        type="button"
+                        className="db-btn is-danger"
+                        onClick={() => void remove(item)}
+                        aria-label={`Remove ${item.sender} from email suppression`}
+                      >
+                        <Trash2 size={13} /> Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {items?.length === 0 && (
+          <div className="ds-empty-state dm-empty">
+            <MailX size={28} />
+            <h3>No suppressed senders</h3>
+            <p>Mail with a resume or other document attached is moved to Resumes once it has been read.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 /**
  * The offices employees belong to. Every branch dropdown in User Management,

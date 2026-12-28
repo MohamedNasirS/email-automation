@@ -40,9 +40,10 @@ from app.core.models import (
 )
 from app.ai.reply_generator import generate_contextual_reply
 from app.config import settings
+from app.db import email_suppressions
 from app.db.dedup import normalize_email, normalize_phone, sha256_hex
 from app.db.ingestion_checkpoints import IngestionCheckpointStore
-from app.db.ledger import NOT_A_RESUME_SENTINEL, IngestLedger
+from app.db.ledger import NOT_A_RESUME_SENTINEL, SENDER_SUPPRESSED_SENTINEL, IngestLedger
 from app.db.repository import CandidateRepository
 from app.extraction import page_classifier as pc
 from app.extraction.jobs import JobContext, use_job_context
@@ -480,6 +481,24 @@ class IngestionPipeline:
                 email.message_id, existing.id,
             )
             return ProcessResult(email.message_id, "skipped", "already processed")
+
+        # Asked before anything is opened. Skipped with no attachment verdicts is
+        # what `mark_message_done` leaves alone, so the mail stays in the inbox,
+        # unread. If the list cannot be read this raises, and the mail waits for
+        # the next poll: moving it is the one thing the list promises not to do.
+        sender = email_suppressions.suppressed_by(email.from_addr)
+        if sender:
+            try:
+                self.ledger.record(
+                    email.message_id, SENDER_SUPPRESSED_SENTINEL, None,
+                    "sender_suppressed", sender,
+                )
+            except Exception as err:  # noqa: BLE001 — bookkeeping must not fail a poll
+                log.warning("Could not record the suppressed sender of %s: %s",
+                            email.message_id, err)
+            return ProcessResult(
+                email.message_id, "skipped", f"sender is on the email suppression list ({sender})",
+            )
 
         detection = detect(email)
         if not detection.is_candidate:

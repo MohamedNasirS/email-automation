@@ -33,6 +33,17 @@ def isolated_ingestion_checkpoints(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_email_suppressions(monkeypatch):
+    """Intake asks this list about every sender; it starts empty in each test."""
+    import mongomock
+    from app.db import email_suppressions
+
+    database = mongomock.MongoClient(tz_aware=True)["email_suppressions_test"]
+    monkeypatch.setattr(email_suppressions, "collection",
+                        lambda: database[email_suppressions.COLLECTION])
+
+
+@pytest.fixture(autouse=True)
 def no_real_database(monkeypatch, request):
     """Fail any test that opens a Mongo connection.
 

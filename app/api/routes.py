@@ -5809,6 +5809,48 @@ def remove_bot_suppression_number(
     return {"status": "deleted", "id": number_id}
 
 
+class EmailSuppressionIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    sender: str = Field(min_length=1, max_length=254)
+    label: str = Field(default="", max_length=100)
+
+
+@app.get("/email-suppressions")
+def list_email_suppressions(
+    _user: dict = Depends(require_page("data-management")),
+) -> dict:
+    from app.db.email_suppressions import list_senders
+
+    return {"items": list_senders()}
+
+
+@app.post("/email-suppressions", status_code=201)
+def create_email_suppression(
+    payload: EmailSuppressionIn,
+    user: dict = Depends(require_page("data-management")),
+) -> dict:
+    from app.db.email_suppressions import add_sender
+
+    try:
+        item = add_sender(payload.sender, payload.label, str(user.get("email") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"status": "ok", "item": item}
+
+
+@app.delete("/email-suppressions/{entry_id}")
+def remove_email_suppression(
+    entry_id: str,
+    _user: dict = Depends(require_page("data-management")),
+) -> dict:
+    from app.db.email_suppressions import delete_sender
+
+    if not delete_sender(entry_id):
+        raise HTTPException(status_code=404, detail="Suppressed sender not found")
+    return {"status": "deleted", "id": entry_id}
+
+
 @app.get("/job-designations")
 def list_job_designations(
     _user: dict = Depends(require_page("data-management", "candidate-entry")),
