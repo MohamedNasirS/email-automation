@@ -18810,14 +18810,25 @@ a.um-phone:hover {
   table-layout: fixed;
 }
 
-.staff-roster-table th:nth-child(2) { width: 180px; }
+.staff-roster-table th:nth-child(2) { width: 170px; }
 .staff-roster-table th:nth-child(3),
 .staff-roster-table th:nth-child(4),
 .staff-roster-table th:nth-child(5),
-.staff-roster-table th:nth-child(6) { width: 90px; }
-.staff-roster-table th:nth-child(7) { width: 180px; }
-.staff-roster-table th:nth-child(8) { width: 175px; }
-.staff-roster-table th:nth-child(9) { width: 340px; }
+.staff-roster-table th:nth-child(6) { width: 86px; }
+.staff-roster-table th:nth-child(7) { width: 170px; }
+.staff-roster-table th:nth-child(8) { width: 165px; }
+.staff-roster-table th:nth-child(9) { width: 330px; }
+
+.ds-table.staff-roster-table th,
+.ds-table.staff-roster-table td {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.staff-roster-table .ds-who-text small:not(.crm-record-id) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .staff-roster-table th.is-actions,
 .staff-roster-table td.is-actions {
