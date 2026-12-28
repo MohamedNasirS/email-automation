@@ -23,7 +23,7 @@ from app.config import settings
 from app.core import security
 from app.db.users import UserRepository, pages_for
 from app.inbox import api as inbox_api
-from app.inbox import bot_history, events, graph, outbound, store
+from app.inbox import bot_history, events, graph, outbound, repeats, store
 
 SECRET = "app-secret-for-tests"
 APP_ID = "2751464248635856"
@@ -329,6 +329,112 @@ def test_the_same_message_sent_three_times_by_meta_is_shown_once(env):
     chat = as_user(env, "ravi").get(f"/api/inbox/chats/{chat_id()}").json()
     assert chat["unread_count"] == 1
     assert env["db"][store.EVENTS].count_documents({"state": "done"}) == 3
+
+
+def test_a_message_meta_first_calls_unsupported_is_shown_once_its_words_arrive(env):
+    connect(env)
+    deliver(env, inbound(type="unsupported", errors=[{"code": 131051, "title": "Message type unknown"}]))
+    deliver(env, inbound("The real words"))
+    # And the other way round: the placeholder must not wipe out what was said.
+    deliver(env, inbound(type="unsupported", errors=[{"code": 131051, "title": "Message type unknown"}]))
+
+    (row,) = env["db"][store.MESSAGES].find({})
+    assert (row["type"], row["text"]) == ("text", "The real words") and "error" not in row
+    chat = as_user(env, "ravi").get(f"/api/inbox/chats/{chat_id()}").json()
+    assert chat["unread_count"] == 1 and chat["last_message"]["text"] == "The real words"
+
+
+def test_one_notice_to_two_of_our_lines_is_kept_on_both(env):
+    row = {"wamid": "wamid.NOTICE", "type": "system"}
+    env["db"][store.MESSAGES].insert_many([
+        {"_id": "one", "phone_number_id": "line-1", **row}, {"_id": "two", "phone_number_id": "line-2", **row},
+        {"_id": "sending", "phone_number_id": "line-1"}, {"_id": "sending too", "phone_number_id": "line-1"},
+    ])
+    assert not events._insert({"_id": "again", "phone_number_id": "line-1", **row})
+    assert repeats.find() == ([], [])
+
+
+# --------------------------------------------------------------------------- #
+#  Taking out what was filed twice before the index existed
+# --------------------------------------------------------------------------- #
+def _filed(env, key: str, wamid: str, second: int, **fields) -> None:
+    at = datetime(2026, 12, 11, 12, 0, second, tzinfo=timezone.utc)
+    env["db"][store.MESSAGES].insert_one({
+        "_id": key, "wamid": wamid, "phone_number_id": NUMBER, "chat_id": chat_id(), "direction": "in",
+        "ts": at, "seq": second, "created_at": at, "type": "text", "text": "Hello", **fields,
+    })
+
+
+@pytest.fixture
+def filed_twice(env):
+    connect(env)
+    deliver(env, inbound(minutes_ago=60 * 24 * 60))
+    messages = env["db"][store.MESSAGES]
+    messages.delete_many({})
+    messages.drop_index(store.ONE_PER_LINE)
+    _filed(env, "same-1", "w.same", 1)
+    _filed(env, "same-2", "w.same", 2)
+    _filed(env, "real-1", "w.real", 3, type="unsupported", text="", error={"code": 1})
+    _filed(env, "real-2", "w.real", 4, text="What was meant")
+    _filed(env, "gone-1", "w.gone", 5, type="video", text="", revoked=True)
+    _filed(env, "gone-2", "w.gone", 6, type="video", text="",
+           media={"state": "stored", "sha256": "x", "storage_key": "video-copy"})
+    _filed(env, "read-1", "w.read", 7, direction="out", status="sent", status_rank=1)
+    _filed(env, "read-2", "w.read", 8, direction="out", status="read", status_rank=3)
+    _filed(env, "alone", "w.alone", 9, text="Only once")
+    env["storage"].objects["video-copy"] = b"video"
+    return env
+
+
+def _ids(env, name: str = store.MESSAGES) -> set[str]:
+    return {row["_id"] for row in env["db"][name].find({})}
+
+
+def test_looking_for_repeats_changes_nothing(filed_twice, capsys):
+    before = list(filed_twice["db"][store.MESSAGES].find({}))
+    assert repeats.main([]) == 0
+    assert "extra copies 4, need a person 0" in capsys.readouterr().out
+    assert list(filed_twice["db"][store.MESSAGES].find({})) == before
+    assert _ids(filed_twice, store.REPEATS) == set() and not repeats.protected()
+
+
+def test_the_copy_that_is_the_message_as_it_stands_is_the_one_kept(filed_twice):
+    before = {row["_id"]: row for row in filed_twice["db"][store.MESSAGES].find({})}
+    assert repeats.main(["--apply"]) == 0
+
+    kept = {row["_id"]: row for row in filed_twice["db"][store.MESSAGES].find({})}
+    assert set(kept) == {"same-1", "real-2", "gone-1", "read-2", "alone"}
+    assert all(kept[key] == before[key] for key in kept), "a kept message is never altered"
+    assert _ids(filed_twice, store.REPEATS) == {"same-2", "real-1", "gone-2", "read-1"}
+    assert "video-copy" in filed_twice["storage"].objects
+    assert repeats.protected() and repeats.main(["--apply"]) == 0
+
+    # Everything can be put back exactly as it was.
+    assert repeats.main(["--undo"]) == 0
+    assert {row["_id"]: row for row in filed_twice["db"][store.MESSAGES].find({})} == before
+    assert _ids(filed_twice, store.REPEATS) == set()
+
+
+def test_copies_that_say_different_things_are_left_for_a_person(filed_twice):
+    _filed(filed_twice, "odd-1", "w.odd", 10, text="One thing")
+    _filed(filed_twice, "odd-2", "w.odd", 11, text="Another")
+    assert repeats.main(["--apply"]) == 1, "the index cannot be built while they are there"
+    assert {"odd-1", "odd-2"} <= _ids(filed_twice)
+    assert "same-2" not in _ids(filed_twice)
+
+
+def test_nothing_is_removed_that_was_not_backed_up(filed_twice, monkeypatch):
+    monkeypatch.setattr(filed_twice["db"][store.REPEATS], "count_documents", lambda *_a, **_k: 0)
+    before = _ids(filed_twice)
+    with pytest.raises(RuntimeError):
+        repeats.main(["--apply"])
+    assert _ids(filed_twice) == before
+
+
+def test_a_deletion_request_takes_the_removed_copies_and_their_files_too(filed_twice):
+    repeats.main(["--apply"])
+    events.purge_chats({"_id": chat_id()})
+    assert _ids(filed_twice, store.REPEATS) == set() and "video-copy" not in filed_twice["storage"].objects
 
 
 def test_a_new_message_is_pushed_to_the_owner_the_people_given_access_and_admins(env):

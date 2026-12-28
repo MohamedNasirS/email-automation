@@ -33,6 +33,8 @@ EVENTS = "wa_events"
 CONTACTS = "wa_contacts"
 ORPHAN_STATUSES = "wa_status_orphans"
 RELAY = "wa_relay"
+#: Second copies of a message taken out by `repeats.py`, kept so it can be undone.
+REPEATS = "wa_messages_repeats"
 #: Meta's wording of the templates the WhatsApp bot sends, by account, name and language.
 TEMPLATES = "wa_templates"
 
@@ -84,6 +86,10 @@ def messages():
     return get_db()[MESSAGES]
 
 
+def repeats():
+    return get_db()[REPEATS]
+
+
 def events():
     return get_db()[EVENTS]
 
@@ -131,6 +137,10 @@ def relay_known() -> bool:
     return relay().find_one({"_id": "bot"}, {"_id": 1}) is not None
 
 
+#: The index that lets a message be filed once on each line.
+ONE_PER_LINE = "wa_message_once_per_line"
+
+
 def ensure_inbox_indexes() -> None:
     ensure_index(numbers(), [("waba_id", ASCENDING)], "wa_number_waba")
 
@@ -138,9 +148,17 @@ def ensure_inbox_indexes() -> None:
     ensure_index(chats(), [("phone_number_id", ASCENDING), ("bsuid", ASCENDING)], "wa_chat_number_bsuid", sparse=True)
     ensure_index(chats(), [("candidate_id", ASCENDING)], "wa_chat_candidate", sparse=True)
 
-    # The one that makes "Meta sent it twice" a non-event. Sparse, because a
-    # message being sent from the inbox has no WhatsApp id until Meta answers.
-    ensure_index(messages(), [("wamid", ASCENDING)], "wa_message_wamid", unique=True, sparse=True)
+    # The one that makes "Meta sent it twice" a non-event. Once per line, because
+    # WhatsApp tells every line a person writes to that they changed number, and
+    # gives all of those notices one id. Only where there is an id: a message
+    # being sent from the inbox has none until Meta answers.
+    ensure_index(
+        messages(),
+        [("wamid", ASCENDING), ("phone_number_id", ASCENDING)],
+        ONE_PER_LINE,
+        unique=True,
+        partialFilterExpression={"wamid": {"$exists": True}},
+    )
     ensure_index(
         messages(),
         [("chat_id", ASCENDING), ("ts", DESCENDING), ("seq", DESCENDING)],

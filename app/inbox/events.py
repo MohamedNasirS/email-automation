@@ -590,6 +590,24 @@ def _insert(doc: dict) -> bool:
         return False
 
 
+def _fill_in(number: dict, doc: dict) -> None:
+    """Meta sent a message it had first called "unsupported", now with what it says.
+
+    Both come under one id, seconds apart. The first is on screen as a message
+    that cannot be shown, so the second takes its place there. It is not a new
+    message: nothing is counted as unread again.
+    """
+    if doc["type"] == "unsupported":
+        return
+    changes = {key: doc[key] for key in ("type", "text", "media", "location", "context_id") if key in doc}
+    filled = store.messages().find_one_and_update(
+        {"wamid": doc["wamid"], "phone_number_id": doc["phone_number_id"], "type": "unsupported"},
+        {"$set": changes, "$unset": {"error": ""}},
+    )
+    if filled:
+        _changed(number, filled["_id"])
+
+
 def _special(number: dict, message: dict) -> bool:
     """Deletions, edits and reactions change an earlier message instead of adding one."""
     kind = message.get("type")
@@ -646,6 +664,7 @@ def _ingest(
         return
     doc = _message_doc(number, chat, message, direction=direction, origin=origin, seq=sequence.take())
     if not _insert(doc):
+        _fill_in(number, doc)
         return  # Meta sent it twice.
     if direction == "out":
         apply_orphan_status(number, doc)
@@ -1055,6 +1074,9 @@ def purge_chats(query: dict) -> dict:
     for chat in list(store.chats().find(query, {"_id": 1})):
         for message in store.messages().find({"chat_id": chat["_id"], "media.storage_key": {"$exists": True}}):
             _drop_media(message)
+        for copy in store.repeats().find({"message.chat_id": chat["_id"]}):
+            _drop_media(copy["message"])
+        store.repeats().delete_many({"message.chat_id": chat["_id"]})
         removed["messages"] += store.messages().delete_many({"chat_id": chat["_id"]}).deleted_count
         removed["chats"] += store.chats().delete_one({"_id": chat["_id"]}).deleted_count
     return removed
