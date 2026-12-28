@@ -13,6 +13,26 @@ def test_candidate_payload_accepts_the_bot_display_number_alias():
         "profile": {"full_name": "Candidate"},
     })
     assert payload.source_bot_number == "+91 90000 00000"
+    # The key names the bot's main line for everybody, so it says nothing here.
+    assert payload.source_bot_id is None
+
+
+def _stored(collection):
+    return collection.find_one({"_id": "candidate-1"})
+
+
+def test_moving_to_a_line_with_no_known_number_drops_the_old_number():
+    collection = mongomock.MongoClient()["source-bot"]["candidates"]
+    collection.insert_one({"_id": "candidate-1", "source_bot_id": "111", "source_bot_number": "919000000001"})
+    repo = CandidateRepository(collection=collection)
+    repo.set_source_bot("candidate-1", phone_number_id="111")
+    assert _stored(collection)["source_bot_number"] == "919000000001"
+    repo.set_source_bot("candidate-1", phone_number_id="222")
+    assert _stored(collection)["source_bot_id"] == "222"
+    assert "source_bot_number" not in _stored(collection)
+    # A bot that says nothing about the line leaves it as it was.
+    repo.set_source_bot("candidate-1")
+    assert _stored(collection)["source_bot_id"] == "222"
 
 
 def test_source_bot_is_persisted_and_present_in_list_projection():

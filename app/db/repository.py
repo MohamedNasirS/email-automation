@@ -1042,13 +1042,20 @@ class CandidateRepository:
         """Record which receiving WhatsApp business line produced the candidate."""
         from app.core.models import utcnow
 
-        updates = {"updated_at": utcnow()}
+        said = {}
         if number.strip():
-            updates["source_bot_number"] = number.strip()
+            said["source_bot_number"] = number.strip()
         if phone_number_id.strip():
-            updates["source_bot_id"] = phone_number_id.strip()
-        if len(updates) > 1:
-            self._coll.update_one(_id_filter(candidate_id), {"$set": updates})
+            said["source_bot_id"] = phone_number_id.strip()
+        if not said:
+            return
+        # Another line whose number was not sent: the old line's must not stay.
+        if "source_bot_number" not in said:
+            self._coll.update_one(
+                {**_id_filter(candidate_id), "source_bot_id": {"$ne": said["source_bot_id"]}},
+                {"$unset": {"source_bot_number": ""}},
+            )
+        self._coll.update_one(_id_filter(candidate_id), {"$set": {**said, "updated_at": utcnow()}})
 
     def refresh_whatsapp_sections(
         self,

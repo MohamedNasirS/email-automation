@@ -777,8 +777,8 @@ class CandidateRecord(BaseModel):
     #: Applications sent through the website, oldest first. Also filled on a
     #: candidate from any other source who later applies there.
     website_applications: List[WebsiteApplication] = Field(default_factory=list)
-    # Receiving business line for WhatsApp candidates. `source_bot_id` is the
-    # Meta phone-number id fallback when the caller cannot supply its display number.
+    # The business line a WhatsApp candidate last wrote to, as the bot says it.
+    # `source_bot_id` is Meta's id for the line; the number may not be known.
     source_bot_number: Optional[str] = None
     source_bot_id: Optional[str] = None
 

@@ -43,10 +43,11 @@ whatsapp/{phone_number_id}/{message_id}/{media_id}
 ```
 
 When the WhatsApp bot submits a candidate to `POST /candidates`, include
-`source_bot_number` with the receiving business line's display number (for
-example `+91 90000 00000`). The CRM also derives and stores the stable Meta
-`phone_number_id` from the idempotency key, so older submissions remain
-traceable even when no display number was supplied.
+`source_bot_id` with Meta's id for the line the candidate wrote to, and
+`source_bot_number` with its display number (for example `+91 90000 00000`)
+when known. The CRM does not read the line from the idempotency key: the bot
+uses its main line there for every candidate, so that somebody who writes to
+two numbers stays one person.
 
 ## Backpressure and reconciliation
 

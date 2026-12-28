@@ -5044,8 +5044,10 @@ class WhatsAppIdentityFileIn(BaseModel):
 
 class WhatsAppCandidateIn(BaseModel):
     source: str = "whatsapp"
-    #: Display number of the business line that received this registration.
-    #: New bots should send it; `idempotency_key` still supplies the stable Meta id.
+    #: The business line the candidate wrote to: Meta's id for it, and its
+    #: number. Never read from `idempotency_key`, whose line is the bot's main
+    #: one for every candidate, whichever number they wrote to.
+    source_bot_id: str | None = Field(default=None, max_length=64)
     source_bot_number: str | None = Field(
         default=None,
         max_length=40,
@@ -5291,13 +5293,12 @@ def create_whatsapp_candidate(
 
     update_nationality_check(repository, result.candidate_id)
 
-    key_parts = payload.idempotency_key.split("/")
     set_source_bot = getattr(repository, "set_source_bot", None)
     if callable(set_source_bot):
         set_source_bot(
             result.candidate_id,
             number=payload.source_bot_number or "",
-            phone_number_id=key_parts[1] if len(key_parts) > 1 else "",
+            phone_number_id=payload.source_bot_id or "",
         )
 
     # The Aadhaar and the passport, filed against whichever candidate the

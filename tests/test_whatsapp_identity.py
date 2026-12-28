@@ -561,6 +561,20 @@ def test_a_document_reaches_a_candidate_found_by_phone_rather_than_key(api):
     assert next(iter(api.passport.docs.values()))["candidate_id"] == candidate_id
 
 
+def test_the_line_comes_from_the_bot_and_never_from_the_key(api, monkeypatch):
+    said = []
+    monkeypatch.setattr(
+        api.fake_repo, "set_source_bot",
+        lambda candidate_id, **line: said.append(line), raising=False,
+    )
+    post(api, submission(key="whatsapp/101/919876543210"))
+    post(api, {**submission(key="whatsapp/101/919876543210"), "source_bot_id": "606", "source_bot_number": "919000000006"})
+    assert said == [
+        {"number": "", "phone_number_id": ""},
+        {"number": "919000000006", "phone_number_id": "606"},
+    ]
+
+
 def test_the_passport_number_still_reaches_the_profile_beside_the_record(api):
     """Two destinations, one document, and both still work.
 
