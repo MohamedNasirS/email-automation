@@ -12,6 +12,7 @@ from functools import lru_cache
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.collection import Collection
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
 from app.logging_config import get_logger
@@ -93,6 +94,22 @@ def ensure_index(collection: Collection, keys, name: str, **options) -> bool:
         return False
 
 
+def _claim_identity_key(collection: Collection, row: dict, field: str, key: str) -> None:
+    """Give a record the key that says it is this person, if it lacks it.
+
+    Asked last, once every later record has let the key go: with the unique
+    index already built, claiming it first is refused. A record saved while this
+    runs can still hold it, and one such refusal must not end the whole startup
+    step, which used to leave every index declared after it unbuilt.
+    """
+    if row.get(field) == key:
+        return
+    try:
+        collection.update_one({"_id": row["_id"]}, {"$set": {field: key}})
+    except DuplicateKeyError:
+        log.warning("Another candidate took the %s of %s first; left for the next start", field, row["_id"])
+
+
 def _prepare_email_keys(collection: Collection) -> None:
     """Backfill email keys and flag legacy collisions before indexing.
 
@@ -118,13 +135,21 @@ def _prepare_email_keys(collection: Collection) -> None:
     operator to settle, and the row stays where its recruiter can see it. New
     duplicates never get this far — `CandidateRepository.insert` resolves them
     to the canonical record.
+
+    Flagging is only for building the index. Once it exists the database refuses
+    a second claim by itself, and a record that shares an address without
+    claiming it is one the repository saved that way on purpose: an agent's
+    address on many people's applications. Marking those would take real
+    candidates out of matching, so then a key is only given where nobody has it.
     """
     from app.core.models import utcnow
     from app.db.dedup import normalize_email
 
+    indexed = "email_key_unique" in collection.index_information()
+
     rows = list(
         collection.find(
-            {}, {"_id": 1, "created_at": 1, "email_key": 1, "profile.email": 1},
+            {}, {"_id": 1, "created_at": 1, "email_key": 1, "profile.email": 1, "duplicate_of": 1},
         ).sort([("created_at", ASCENDING), ("_id", ASCENDING)])
     )
     order = {str(row["_id"]): position for position, row in enumerate(rows)}
@@ -140,16 +165,23 @@ def _prepare_email_keys(collection: Collection) -> None:
     for key, candidates in groups.items():
         candidates.sort(key=lambda row: order[str(row["_id"])])
         canonical = candidates[0]
-        # Only when it would actually change something. This runs at every
-        # startup over every candidate, and an unconditional write per distinct
-        # address is thousands of round trips on a settled collection to set
-        # each field to the value it already holds.
-        if canonical.get("email_key") != key:
-            collection.update_one({"_id": canonical["_id"]}, {"$set": {"email_key": key}})
-        if len(candidates) == 1:
+        canonical_id = str(canonical["_id"])
+        if indexed:
+            if not any(row.get("email_key") for row in candidates):
+                _claim_identity_key(collection, canonical, "email_key", key)
+            continue
+        # Only what would actually change something. This runs at every startup
+        # over every candidate, and an unconditional write per distinct address
+        # is thousands of round trips on a settled collection to set each field
+        # to the value it already holds.
+        unsettled = [
+            row for row in candidates[1:]
+            if row.get("email_key") or row.get("duplicate_of") != canonical_id
+        ]
+        if not unsettled:
+            _claim_identity_key(collection, canonical, "email_key", key)
             continue
 
-        canonical_id = str(canonical["_id"])
         candidate_ids = [str(row["_id"]) for row in candidates]
         review = {
             "reason": "duplicate_email",
@@ -160,7 +192,7 @@ def _prepare_email_keys(collection: Collection) -> None:
         collection.update_one(
             {"_id": canonical["_id"]}, {"$set": {"identity_review": review}}
         )
-        for duplicate in candidates[1:]:
+        for duplicate in unsettled:
             collection.update_one(
                 {"_id": duplicate["_id"]},
                 {
@@ -172,6 +204,7 @@ def _prepare_email_keys(collection: Collection) -> None:
                     },
                 },
             )
+        _claim_identity_key(collection, canonical, "email_key", key)
         log.warning(
             "Email %s is attached to %d candidates (%s); kept %s as canonical and "
             "flagged the rest for review",
@@ -193,7 +226,7 @@ def _prepare_passport_keys(collection: Collection, passport_collection: Collecti
     rows = list(
         collection.find(
             {},
-            {"_id": 1, "created_at": 1, "passport_key": 1, "profile.passport_number": 1},
+            {"_id": 1, "created_at": 1, "passport_key": 1, "profile.passport_number": 1, "duplicate_of": 1},
         ).sort([("created_at", ASCENDING), ("_id", ASCENDING)])
     )
     by_id = {str(row["_id"]): row for row in rows}
@@ -230,11 +263,14 @@ def _prepare_passport_keys(collection: Collection, passport_collection: Collecti
         candidates.sort(key=lambda row: order[str(row["_id"])])
         canonical = candidates[0]
         canonical_id = str(canonical["_id"])
-        collection.update_one(
-            {"_id": canonical["_id"]},
-            {"$set": {"passport_key": key}},
-        )
-        if len(candidates) == 1:
+        # A record settled on an earlier start is left as it is: marking it again
+        # would undo whatever a recruiter has decided about it since.
+        unsettled = [
+            row for row in candidates[1:]
+            if row.get("passport_key") or row.get("duplicate_of") != canonical_id
+        ]
+        if not unsettled:
+            _claim_identity_key(collection, canonical, "passport_key", key)
             continue
 
         candidate_ids = [str(row["_id"]) for row in candidates]
@@ -248,7 +284,7 @@ def _prepare_passport_keys(collection: Collection, passport_collection: Collecti
             {"_id": canonical["_id"]},
             {"$set": {"identity_review": review}},
         )
-        for duplicate in candidates[1:]:
+        for duplicate in unsettled:
             collection.update_one(
                 {"_id": duplicate["_id"]},
                 {
@@ -261,9 +297,10 @@ def _prepare_passport_keys(collection: Collection, passport_collection: Collecti
                     },
                 },
             )
+        _claim_identity_key(collection, canonical, "passport_key", key)
         log.warning(
-            "Passport %s was attached to %d candidates; kept %s as canonical",
-            key,
+            "Passport ending %s was attached to %d candidates; kept %s as canonical",
+            key[-2:],
             len(candidates),
             canonical_id,
         )

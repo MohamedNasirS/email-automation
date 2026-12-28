@@ -117,6 +117,28 @@ def test_legacy_email_collisions_are_released_before_the_unique_index():
         candidates.insert_one({"_id": "third", "email_key": "saravanasaran724@gmail.com"})
 
 
+def test_people_sharing_an_address_are_not_flagged_once_the_index_exists():
+    """An agent's address on several applications is not one person several times."""
+    candidates = mongomock.MongoClient(tz_aware=True)["email_shared"]["candidates"]
+    candidates.create_index("email_key", unique=True, sparse=True, name="email_key_unique")
+    at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candidates.insert_many([
+        {"_id": "a", "created_at": at, "profile": {"email": "agent@example.com"}},
+        {"_id": "b", "created_at": at + timedelta(days=1), "profile": {"email": "agent@example.com"},
+         "email_key": "agent@example.com"},
+        {"_id": "c", "created_at": at + timedelta(days=2), "profile": {"email": "agent@example.com"}},
+        {"_id": "d", "created_at": at + timedelta(days=3), "profile": {"email": "alone@example.com"}},
+    ])
+
+    _prepare_email_keys(candidates)
+
+    rows = {row["_id"]: row for row in candidates.find({})}
+    assert not any("duplicate_of" in row or "identity_review" in row for row in rows.values())
+    assert {name: row.get("email_key") for name, row in rows.items()} == {
+        "a": None, "b": "agent@example.com", "c": None, "d": "alone@example.com",
+    }
+
+
 def test_a_flagged_duplicate_keeps_its_place_in_the_crm():
     """Flagged, not hidden — an address read off a degraded scan is soft evidence.
 

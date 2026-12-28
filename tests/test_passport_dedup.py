@@ -46,6 +46,60 @@ def test_legacy_passport_collisions_are_quarantined_before_unique_index():
         candidates.insert_one({"_id": "third", "passport_key": "Z1234567"})
 
 
+def _emailed_then_messaged(db):
+    """The live clash: the later record holds the key, and the index is already there."""
+    candidates, passports = db["candidates"], db["passport_records"]
+    candidates.create_index("passport_key", unique=True, sparse=True)
+    at = datetime(2026, 11, 23, tzinfo=timezone.utc)
+    candidates.insert_many([
+        {"_id": "emailed", "created_at": at, "profile": {}, "status": "verified"},
+        {"_id": "messaged", "created_at": at + timedelta(days=2), "status": "verified",
+         "profile": {"passport_number": "Z1234567"}, "passport_key": "Z1234567"},
+        {"_id": "after", "created_at": at + timedelta(days=3), "profile": {"passport_number": "B7654321"}},
+    ])
+    passports.insert_one({"_id": "p", "candidate_id": "emailed", "passport_number": "Z1234567"})
+    return candidates, passports
+
+
+def test_a_clash_with_the_index_already_built_is_settled_and_the_rest_still_runs():
+    candidates, passports = _emailed_then_messaged(mongomock.MongoClient(tz_aware=True)["passport_live"])
+
+    _prepare_passport_keys(candidates, passports)
+
+    assert candidates.find_one({"_id": "emailed"})["passport_key"] == "Z1234567"
+    later = candidates.find_one({"_id": "messaged"})
+    assert "passport_key" not in later and later["duplicate_of"] == "emailed"
+    assert later["profile"]["passport_number"] == "Z1234567"
+    assert candidates.find_one({"_id": "after"})["passport_key"] == "B7654321"
+
+
+def test_a_settled_clash_is_not_marked_again_on_the_next_start():
+    candidates, passports = _emailed_then_messaged(mongomock.MongoClient(tz_aware=True)["passport_again"])
+    _prepare_passport_keys(candidates, passports)
+    # A recruiter looks at the record and puts it back in use.
+    candidates.update_one({"_id": "messaged"}, {"$set": {"status": "verified"}})
+    before = list(candidates.find({}).sort("_id", 1))
+
+    _prepare_passport_keys(candidates, passports)
+
+    assert list(candidates.find({}).sort("_id", 1)) == before
+
+
+def test_a_key_taken_meanwhile_does_not_stop_the_rest(monkeypatch):
+    candidates, passports = _emailed_then_messaged(mongomock.MongoClient(tz_aware=True)["passport_race"])
+    real, taken = candidates.update_one, []
+
+    def update_one(match, change, **options):
+        if match["_id"] == "emailed" and "passport_key" in change.get("$set", {}):
+            taken.append(1)
+            raise DuplicateKeyError("taken")
+        return real(match, change, **options)
+
+    monkeypatch.setattr(candidates, "update_one", update_one)
+    _prepare_passport_keys(candidates, passports)
+    assert taken and candidates.find_one({"_id": "after"})["passport_key"] == "B7654321"
+
+
 def test_passport_identity_collection_backfills_candidate_key():
     db = mongomock.MongoClient(tz_aware=True)["passport_identity_backfill"]
     candidates = db["candidates"]
