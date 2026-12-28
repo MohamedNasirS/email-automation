@@ -1070,6 +1070,17 @@ export function fetchBranches(): Promise<{ items: string[] }> {
   return request("/branches", { cache: "no-store" });
 }
 
+export interface WhatsAppLine {
+  /** Meta's id for the line, as a candidate's `source_bot_id` has it. */
+  id: string;
+  phone: string;
+  name: string;
+}
+
+export function fetchWhatsAppLines(): Promise<{ items: WhatsAppLine[] }> {
+  return request("/whatsapp-lines", { cache: "no-store" });
+}
+
 export function createBranch(name: string): Promise<{ status: string; name: string; items: string[] }> {
   return request("/branches", {
     method: "POST",

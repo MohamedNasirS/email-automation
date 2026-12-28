@@ -400,7 +400,7 @@ export interface CandidateRecord {
   submitted_by_agent?: AgentSubmission | null;
   /** Business WhatsApp line that received this candidate. */
   source_bot_number?: string | null;
-  /** Meta phone-number id, shown only when no display number was supplied. */
+  /** Meta's id for that line. Never shown: `useReceivingBot` turns it into a number and name. */
   source_bot_id?: string | null;
   profile: CandidateProfile;
   /**

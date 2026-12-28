@@ -54,6 +54,7 @@ import {
   type WhatsAppChatResponse,
 } from "@/lib/api";
 import { saveFile } from "@/lib/download";
+import { useReceivingBot } from "@/lib/whatsappLines";
 import { formatDateFull, initialsOf } from "@/lib/format";
 
 /**
@@ -631,6 +632,7 @@ export default function CandidateProfileScreen({
 
   const profile = candidate.profile ?? {};
   const fromWhatsApp = candidate.source === "whatsapp" || Boolean(candidate.idempotency_key?.startsWith("whatsapp/"));
+  const receivingBot = useReceivingBot();
   const view = useMemo(() => toEditableState(candidate.profile ?? {}, candidate), [candidate]);
 
   useEffect(() => {
@@ -1092,7 +1094,7 @@ export default function CandidateProfileScreen({
                 record — `source_email.to_addr` — for anyone tracing where a
                 résumé came in. */}
             <Fact label="Phone" value={view.phone} />
-            {fromWhatsApp && <Fact label="Received by bot" value={candidate.source_bot_number || (candidate.source_bot_id ? `Bot ID ${candidate.source_bot_id}` : "WhatsApp bot")} />}
+            {fromWhatsApp && <Fact label="Received by bot" value={receivingBot(candidate)} />}
             <Fact label="LinkedIn" value={view.linkedin} />
             <Fact label="GitHub" value={view.github} />
             <Fact label="Address" value={view.location} />

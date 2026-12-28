@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CallLink from "@/components/CallLink";
+import AccountStatusSwitch, { hasStatus, type AccountStatus } from "@/components/ui/AccountStatusSwitch";
 import BranchSwitch, { sameBranch, useBranches } from "@/components/ui/BranchSwitch";
 import {
   AlertTriangle,
@@ -138,6 +139,7 @@ export default function AdminStaffManagement({
 
   const [query, setQuery] = useRouteState("staff.query", "");
   const [rosterBranch, setRosterBranch] = useRouteState("staff.rosterBranch", "");
+  const [rosterStatus, setRosterStatus] = useRouteState<AccountStatus>("staff.rosterStatus", "active");
   const [filter, setFilter] = useRouteState<AllocFilter>("staff.filter", "all");
   const [visible, setVisible] = useRouteState("staff.visible", PAGE_SIZE);
   /** Whose queue is open: a staff id, or one of the two bucket sentinels. */
@@ -189,20 +191,26 @@ export default function AdminStaffManagement({
     [staff],
   );
   const totals = workload?.totals;
-  // The branch switch narrows only what the roster shows; allocation and
-  // rebalancing still work across the whole team.
-  const rosterRows = useMemo(
+  // The two switches narrow only what the roster shows; allocation and
+  // rebalancing still work across the whole team. Each switch counts what it
+  // would show with the other one left as it is.
+  const branchStaff = useMemo(
     () => rosterBranch ? staff.filter((member) => sameBranch(member.effective_branch, rosterBranch)) : staff,
     [rosterBranch, staff],
   );
+  const rosterRows = useMemo(
+    () => branchStaff.filter((member) => hasStatus(member, rosterStatus)),
+    [branchStaff, rosterStatus],
+  );
   const branches = useBranches();
   const rosterBranchCounts = useMemo(() => {
-    const counts: Record<string, number> = { "": staff.length };
+    const shown = staff.filter((member) => hasStatus(member, rosterStatus));
+    const counts: Record<string, number> = { "": shown.length };
     for (const name of branches) {
-      counts[name] = staff.filter((member) => sameBranch(member.effective_branch, name)).length;
+      counts[name] = shown.filter((member) => sameBranch(member.effective_branch, name)).length;
     }
     return counts;
-  }, [branches, staff]);
+  }, [branches, rosterStatus, staff]);
 
   const pool = (totals?.assigned ?? 0) + (totals?.unassigned ?? 0);
   const evaluatedPct =
@@ -842,13 +850,16 @@ export default function AdminStaffManagement({
               this header AND on the action band above it, so every action on
               the screen appeared twice. They live in the toolbar now, once. */}
           {staff.length > 0 && (
-            <BranchSwitch
-              value={rosterBranch}
-              onChange={setRosterBranch}
-              branches={branches}
-              counts={rosterBranchCounts}
-              ariaLabel="Filter roster by branch"
-            />
+            <div className="account-filters">
+              <AccountStatusSwitch value={rosterStatus} onChange={setRosterStatus} accounts={branchStaff} />
+              <BranchSwitch
+                value={rosterBranch}
+                onChange={setRosterBranch}
+                branches={branches}
+                counts={rosterBranchCounts}
+                ariaLabel="Filter roster by branch"
+              />
+            </div>
           )}
         </header>
 
@@ -883,7 +894,9 @@ export default function AdminStaffManagement({
               <tbody>
                 {rosterRows.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="ds-quiet">No team members at {rosterBranch}.</td>
+                    <td colSpan={9} className="ds-quiet">
+                      No {rosterStatus === "all" ? "" : `${rosterStatus} `}team members{rosterBranch ? ` at ${rosterBranch}` : ""}.
+                    </td>
                   </tr>
                 )}
                 {rosterRows.map((member) => {
@@ -1020,7 +1033,7 @@ export default function AdminStaffManagement({
                   );
                 })}
 
-                {buckets.unallocated > 0 && (
+                {rosterStatus !== "deactivated" && buckets.unallocated > 0 && (
                   <tr className="is-clickable is-bucket" onClick={() => openQueue(UNALLOCATED)} tabIndex={0} onKeyDown={(event) => handleQueueKeyDown(event, UNALLOCATED)}>
                     <td>
                       <span className="ds-who">
@@ -1037,7 +1050,7 @@ export default function AdminStaffManagement({
                   </tr>
                 )}
 
-                {buckets.orphaned > 0 && (
+                {rosterStatus !== "deactivated" && buckets.orphaned > 0 && (
                   <tr className="is-clickable is-bucket is-overdue" onClick={() => openQueue(ORPHANED)} tabIndex={0} onKeyDown={(event) => handleQueueKeyDown(event, ORPHANED)}>
                     <td>
                       <span className="ds-who">

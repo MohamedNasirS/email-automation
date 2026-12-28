@@ -21792,6 +21792,10 @@ a.um-phone:hover {
   overflow-y: auto;
 }
 
+/* Two switches side by side in a card head: account status, then branch. */
+.account-filters { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+@media (max-width: 600px) { .account-filters { width: 100%; } .account-filters .branch-switch { flex: 1 1 100%; } }
+
 /* Branch switch: the scope switch with an optional head-count per branch. */
 .branch-switch { align-self: center; flex-wrap: wrap; }
 .branch-switch button { display: inline-flex; align-items: center; gap: .4rem; }

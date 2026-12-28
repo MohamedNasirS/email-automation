@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 
 import CallLink from "@/components/CallLink";
+import AccountStatusSwitch, { hasStatus, type AccountStatus } from "@/components/ui/AccountStatusSwitch";
 import BranchSwitch, { BranchSelect, sameBranch, useBranches } from "@/components/ui/BranchSwitch";
 import Checkbox from "@/components/ui/Checkbox";
 import Select from "@/components/ui/Select";
@@ -245,6 +246,7 @@ export default function UserManagementScreen({
   const editing = users.find((user) => user.id === editingId) ?? null;
   const setEditing = (user: ManagedUser | null) => setEditingId(user?.id ?? "", { keepScroll: true });
   const [branchFilter, setBranchFilter] = useRouteState("users.branchFilter", "");
+  const [statusFilter, setStatusFilter] = useRouteState<AccountStatus>("users.statusFilter", "active");
   const branches = useBranches();
 
   const say = useCallback(
@@ -301,17 +303,23 @@ export default function UserManagementScreen({
     return () => window.removeEventListener("adira-profile-photo-updated", onPhotoUpdated);
   }, []);
 
+  // Each switch counts what it would show with the other one left as it is.
   const branchCounts = useMemo(() => {
-    const counts: Record<string, number> = { "": users.length };
+    const shown = users.filter((u) => hasStatus(u, statusFilter));
+    const counts: Record<string, number> = { "": shown.length };
     for (const name of branches) {
-      counts[name] = users.filter((u) => sameBranch(u.effective_branch, name)).length;
+      counts[name] = shown.filter((u) => sameBranch(u.effective_branch, name)).length;
     }
     return counts;
-  }, [branches, users]);
+  }, [branches, statusFilter, users]);
 
-  const visibleUsers = useMemo(
+  const branchUsers = useMemo(
     () => branchFilter ? users.filter((u) => sameBranch(u.effective_branch, branchFilter)) : users,
     [branchFilter, users],
+  );
+  const visibleUsers = useMemo(
+    () => branchUsers.filter((u) => hasStatus(u, statusFilter)),
+    [branchUsers, statusFilter],
   );
 
   const activeAdmins = useMemo(
@@ -444,19 +452,22 @@ export default function UserManagementScreen({
           <div>
             <h3 className="db-card-title">Accounts matrix</h3>
             <p className="db-card-sub">
-              {branchFilter
-                ? `${visibleUsers.length} of ${users.length} accounts at ${branchFilter}.`
-                : `${users.length} total accounts.`}{" "}
+              {visibleUsers.length === users.length
+                ? `${users.length} total accounts.`
+                : `${visibleUsers.length} of ${users.length} accounts${branchFilter ? ` at ${branchFilter}` : ""}.`}{" "}
               A grant puts a page on someone&apos;s rail. It does not widen the data behind it.
             </p>
           </div>
-          <BranchSwitch value={branchFilter} onChange={setBranchFilter} branches={branches} counts={branchCounts} ariaLabel="Filter accounts by branch" />
+          <div className="account-filters">
+            <AccountStatusSwitch value={statusFilter} onChange={setStatusFilter} accounts={branchUsers} />
+            <BranchSwitch value={branchFilter} onChange={setBranchFilter} branches={branches} counts={branchCounts} ariaLabel="Filter accounts by branch" />
+          </div>
         </header>
 
         {visibleUsers.length === 0 ? (
           <div className="db-empty">
             <Users size={22} />
-            <p className="db-empty-title">{branchFilter ? `No accounts at ${branchFilter}` : "No accounts found"}</p>
+            <p className="db-empty-title">{`No ${statusFilter === "all" ? "" : `${statusFilter} `}accounts${branchFilter ? ` at ${branchFilter}` : ""}`}</p>
           </div>
         ) : (
           <div className="ds-table-wrap is-ruled">

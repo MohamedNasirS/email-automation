@@ -27,6 +27,7 @@ import {
 import { formatInt, formatDateFull, initialsOf } from "@/lib/format";
 import { agentSourceLabel, humanizeKey } from "@/lib/candidateProfile";
 import { useRouteState } from "@/lib/route";
+import { useReceivingBot } from "@/lib/whatsappLines";
 import Select from "@/components/ui/Select";
 import { useModalFocus } from "@/components/ui/useModalFocus";
 import {
@@ -201,12 +202,12 @@ export function getReference(candidate: CandidateRecord): string {
   return candidate.candidate_code || `CAN-${candidate.id.slice(-12).toUpperCase()}`;
 }
 
-function getSourceLine(candidate: CandidateRecord): string {
+function getSourceLine(candidate: CandidateRecord, receivingBot: (candidate: CandidateRecord) => string): string {
   const agent = agentSourceLabel(candidate);
   if (agent) return agent;
   if (candidate.source === "website") return "Website";
   if (candidate.source !== "whatsapp") return candidate.source === "upload" ? "Admin upload" : "Email";
-  return candidate.source_bot_number || (candidate.source_bot_id ? `Bot ID ${candidate.source_bot_id}` : "WhatsApp");
+  return receivingBot(candidate);
 }
 
 function getAdded(candidate: CandidateRecord): string {
@@ -363,6 +364,7 @@ export default function CandidatesView({
   onToast,
 }: CandidatesViewProps) {
   const scope = assignedOnly ? "assigned" : "candidates";
+  const receivingBot = useReceivingBot();
   const [query, setQuery] = useRouteState(`${scope}.query`, "");
   const [filter, setFilter] = useRouteState<TalentFilter>(`${scope}.filter`, "all");
   const [assignmentFilter, setAssignmentFilter] = useRouteState<"all" | "assigned" | "unassigned">(`${scope}.assignmentFilter`, "all");
@@ -955,7 +957,7 @@ export default function CandidatesView({
                     </div>
                     <div>
                       <dt>Source bot</dt>
-                      <dd>{getSourceLine(candidate)}</dd>
+                      <dd>{getSourceLine(candidate, receivingBot)}</dd>
                     </div>
                     <div className="ds-mini-remarks">
                       <dt>Remarks</dt>
@@ -1052,7 +1054,7 @@ export default function CandidatesView({
                         <span className="candidate-contact-cell">
                           <span className="ds-cell-main" title={contact || undefined}>{contact || "No phone"}</span>
                           <span className="ds-cell-sub" title={email}>{email || "No email on file"}</span>
-                          <span className="ds-cell-sub">Source · {getSourceLine(candidate)}</span>
+                          <span className="ds-cell-sub">Source · {getSourceLine(candidate, receivingBot)}</span>
                         </span>
                       </td>
 

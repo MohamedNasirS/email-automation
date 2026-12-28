@@ -574,6 +574,14 @@ def test_a_chat_with_a_colleague_is_called_after_them_and_never_by_the_business_
     assert names["+919844455555"] == "Meena", "anyone else keeps their WhatsApp name"
 
 
+def test_everyone_can_read_which_line_an_id_is_and_nothing_else_about_it(env):
+    connect(env)
+    # Kumar has no number of his own, and still opens candidates who wrote to this one.
+    assert as_user(env, "kumar").get("/whatsapp-lines").json() == {
+        "items": [{"id": NUMBER, "phone": BUSINESS, "name": "Ravi's phone"}]
+    }
+
+
 def test_only_an_administrator_can_connect_or_change_a_number(env):
     connect(env)
     ravi = as_user(env, "ravi")

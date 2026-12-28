@@ -6343,6 +6343,27 @@ def list_branches(_user: dict = Depends(current_user)) -> dict:
     return {"items": all_branches(_branch_db())}
 
 
+@app.get("/whatsapp-lines")
+def list_whatsapp_lines(_user: dict = Depends(current_user)) -> dict:
+    """The number and name of each WhatsApp line, by the id Meta gives it.
+
+    A candidate's record says which line they wrote to by that id only. For
+    everyone who can open a candidate, not only those with the inbox, so this
+    carries nothing else about the line.
+    """
+    from app.inbox import store
+
+    rows = store.numbers().find({}, {"display_phone_number": 1, "label": 1, "verified_name": 1})
+    return {"items": [
+        {
+            "id": str(row["_id"]),
+            "phone": row.get("display_phone_number") or "",
+            "name": row.get("label") or row.get("verified_name") or "",
+        }
+        for row in rows
+    ]}
+
+
 @app.post("/branches", status_code=201)
 def create_branch(payload: BranchIn, admin: dict = Depends(require_admin)) -> dict:
     try:
