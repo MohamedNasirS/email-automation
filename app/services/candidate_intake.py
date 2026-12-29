@@ -35,6 +35,7 @@ from typing import Any, Dict, List
 
 from app.assignment.balancer import assign_candidate, correct_desk
 from app.core.models import (
+    CandidateContact,
     CandidateProfile,
     CandidateRecord,
     JobSection,
@@ -126,6 +127,8 @@ def intake_whatsapp_candidate(
         passport_number=passport_number,
         passport_key=passport_key,
         passport_source=passport_source,
+        application_id=registration.application_id if registration is not None else None,
+        resume=resume,
     )
     if existing:
         return _refresh_existing(
@@ -140,6 +143,7 @@ def intake_whatsapp_candidate(
             idempotency_key=idempotency_key,
             matched_on=matched_on,
             cv_required_claim=cv_required_claim,
+            phone_key=phone_key,
         )
 
     # ---- 2. What does the CRM say about a CV? ------------------------------ #
@@ -183,7 +187,7 @@ def intake_whatsapp_candidate(
         # recruiter may have read it and formed a view, and quietly swapping the
         # document underneath that view is not a refresh, it is a substitution.
         if resume is not None and duplicate.resume is None:
-            repo.attach_resume(duplicate.id, resume)
+            _attach_resume(repo, duplicate.id, resume)
         elif resume is not None:
             log.info(
                 "Candidate %s re-registered with a resume and already has one; keeping the original",
@@ -240,6 +244,10 @@ def intake_whatsapp_candidate(
     # a sparse unique index does not skip. See the field's own note in
     # `app/core/models.py`; that empty string is the bug this integration was
     # most likely to ship.
+    # And nothing at all when the same file is already another person's. An agent
+    # sends one file for several people; with the digest on it, `insert` would
+    # hand this person's registration to whoever sent the file first.
+    held_by = repo.find_by_resume_hash(resume.sha256) if resume else None
     now = utcnow()
     record = CandidateRecord(
         id=uuid.uuid4().hex,
@@ -251,7 +259,7 @@ def intake_whatsapp_candidate(
         email_key=None,
         passport_key=passport_key,
         passport_key_source=passport_source if passport_key else None,
-        resume_hash=resume.sha256 if resume else None,
+        resume_hash=resume.sha256 if resume and not held_by else None,
         cv_required=cv_required,
         cv_policy_version=policy.version,
         idempotency_key=idempotency_key,
@@ -451,10 +459,14 @@ def _resolve_identity(
     passport_number: Optional[str] = None,
     passport_key: Optional[str] = None,
     passport_source: str = "typed",
+    application_id: Optional[str] = None,
+    resume: Optional[StoredResume] = None,
 ) -> tuple[Optional[CandidateRecord], str]:
     """The candidate this submission belongs to, and which signal found them.
 
-    Three signals, and the order between them is the whole design:
+    Three signals, and the order between them is the whole design. Two weaker
+    ones follow them: the bot's own copy of this very conversation, and
+    `_same_person_elsewhere` for somebody writing from their second number.
 
     **The normalized passport number** identifies the person. It wins even when
     the conversation key and phone are both different.
@@ -470,7 +482,7 @@ def _resolve_identity(
     one candidate on both. It is also what recognises somebody who registered
     long enough ago that their conversation, and its key, are gone.
 
-    Name is not a signal and deliberately never will be. Two Ravi Kumars in a
+    Name on its own is not a signal and deliberately never will be. Two Ravi Kumars in a
     labour-supply database is a Tuesday, and merging them costs one of them their
     documents.
 
@@ -502,7 +514,69 @@ def _resolve_identity(
             return owner, "passport" if owner.id != by_phone.id else "phone"
         return by_phone, "phone"
 
+    find_copy = getattr(repo, "find_bot_document", None)
+    copy = (
+        find_copy(profile.phone_e164 or profile.phone, application_id)
+        if callable(find_copy) else None
+    )
+    if copy and repo.adopt_bot_document(
+        copy.id, idempotency_key=idempotency_key, phone_key=phone_key
+    ):
+        _claim_passport(repo, copy, passport_number, passport_key, passport_source)
+        return repo.get(copy.id), "bot_copy"
+
+    elsewhere = _same_person_elsewhere(repo, profile, passport_key, resume)
+    if elsewhere:
+        owner = _claim_passport(
+            repo, elsewhere, passport_number, passport_key, passport_source
+        )
+        return owner or elsewhere, "same_person"
+
     return None, "none"
+
+
+def _same_person_elsewhere(
+    repo: CandidateRepository,
+    profile: CandidateProfile,
+    passport_key: Optional[str],
+    resume: Optional[StoredResume],
+) -> Optional[CandidateRecord]:
+    """Somebody already on file who is now writing from another number.
+
+    Two things have to agree: the name, and either a number written on the other
+    record (usually the one on their CV) or the very same CV file. A number or a
+    file alone proves nothing here. Most people in this database who share one
+    are different people, brought by the same agent or family.
+
+    A different date of birth or passport rules it out. A one-word name is too
+    common to count unless the date of birth agrees as well.
+    """
+    lookup = getattr(repo, "list_sharing_number_or_file", None)
+    if not callable(lookup) or not profile.full_name:
+        return None
+
+    from app.website.people import birth_dates_differ, full_date, same_name
+
+    phones = [p for p in (profile.phone_e164, profile.phone, *(profile.phone_numbers or [])) if p]
+    file_hash = resume.sha256 if resume else (profile.additional_info or {}).get("cv_sha256")
+    born = full_date(getattr(profile, "date_of_birth", None))
+    one_word = len(profile.full_name.split()) < 2
+    for record in lookup(phones, file_hash):
+        theirs = full_date(getattr(record.profile, "date_of_birth", None))
+        if not same_name(profile.full_name, record.profile.full_name):
+            continue
+        if birth_dates_differ(born, theirs) or (one_word and not (born and theirs)):
+            continue
+        if passport_key and record.passport_key and passport_key != record.passport_key:
+            continue
+        return record
+    return None
+
+
+def _attach_resume(repo: CandidateRepository, candidate_id: str, resume: StoredResume) -> None:
+    """Attach the CV even when another candidate sent the same file."""
+    attach = getattr(repo, "attach_shared_resume", None) or repo.attach_resume
+    attach(candidate_id, resume)
 
 
 def _claim_passport(
@@ -545,6 +619,7 @@ def _refresh_existing(
     idempotency_key: str,
     matched_on: str,
     cv_required_claim: Optional[bool],
+    phone_key: Optional[str] = None,
 ) -> IntakeResult:
     """Land this submission on the candidate who already exists.
 
@@ -570,6 +645,23 @@ def _refresh_existing(
     was_complete = existing.registration.complete if existing.registration is not None else True
     refusing = complete and existing.cv_required and resume is None and existing.resume is None
 
+    # Writing from a second number. It is kept beside the first, not instead of
+    # it: the first is the one the rest of the CRM finds this person by.
+    second_number = bool(
+        phone_key and existing.phone_key and phone_key != existing.phone_key
+        and (
+            matched_on == "same_person"
+            or (matched_on == "idempotency_key" and existing.idempotency_key != idempotency_key)
+        )
+    )
+    if second_number:
+        repo.add_contact(existing.id, CandidateContact(
+            value=profile.phone, e164=profile.phone_e164, key=phone_key, sources=["whatsapp"],
+        ))
+        profile = profile.model_copy(
+            update={"phone": None, "phone_e164": None, "phone_numbers": []}
+        )
+
     # What they told us; nothing the agency concluded. The allow-list in
     # `refresh_whatsapp_profile` is what enforces that, and it is the single
     # most important property on this path.
@@ -591,7 +683,7 @@ def _refresh_existing(
     # may have read it and formed a view, and quietly swapping the document
     # underneath that view is not a refresh, it is a substitution.
     if resume is not None and existing.resume is None:
-        repo.attach_resume(existing.id, resume)
+        _attach_resume(repo, existing.id, resume)
     elif resume is not None:
         log.info(
             "Candidate %s re-registered with a resume and already has one; keeping the original",
@@ -603,7 +695,7 @@ def _refresh_existing(
     # is written down rather than re-derived. Only ever fills a blank — a record
     # that already carries a key keeps it, because that key names the
     # conversation that created it and this one did not.
-    if matched_on == "phone":
+    if matched_on in ("phone", "same_person"):
         repo.adopt_idempotency_key(existing.id, idempotency_key)
 
     if refusing:

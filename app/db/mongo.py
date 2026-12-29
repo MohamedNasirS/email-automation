@@ -448,6 +448,8 @@ def ensure_indexes() -> None:
     ensure_index(
         coll, [("website_applications.phone_key", ASCENDING)], "website_phone_idx", sparse=True
     )
+    # A second WhatsApp number of somebody already on file.
+    ensure_index(coll, [("idempotency_aliases", ASCENDING)], "idempotency_aliases_idx", sparse=True)
     # Idempotency: don't reprocess the same Gmail message.
     ensure_index(coll, [("source_email.message_id", ASCENDING)], "source_msg_idx")
     # Idempotency for API submissions, and the only thing that actually makes

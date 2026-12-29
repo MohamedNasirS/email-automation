@@ -163,6 +163,9 @@ class FakeRepo:
         record.resume_hash = resume.sha256
         return True
 
+    def attach_shared_resume(self, candidate_id: str, resume: StoredResume) -> bool:
+        return self.attach_resume(candidate_id, resume)
+
 
 class FakeStorage:
     """Somewhere for uploaded bytes to go that is not GridFS.

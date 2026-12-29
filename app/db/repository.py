@@ -68,6 +68,17 @@ def ensure_candidate_deletion_indexes() -> None:
         ensure_index(coll, [(field, ASCENDING)], f"candidate_deletion_{field}_idx", sparse=True)
 
 
+def _record(doc: dict) -> CandidateRecord:
+    """A stored document as a candidate, including one the bot wrote itself."""
+    if "profile" not in doc or isinstance(doc.get("_id"), ObjectId):
+        key = doc.get("idempotency_key")
+        doc = {**whatsapp_compat.normalize(doc), "_id": str(doc["_id"])}
+        if isinstance(key, str):
+            # Written by `adopt_bot_document`, not by the bot.
+            doc["idempotency_key"] = key
+    return CandidateRecord.from_mongo(doc)
+
+
 def _id_filter(candidate_id: str) -> dict:
     """Match one candidate by id, whichever way its `_id` was written.
 
@@ -381,7 +392,7 @@ class CandidateRepository:
     # ---- lookups ---------------------------------------------------------- #
     def find_by_message_id(self, message_id: str) -> Optional[CandidateRecord]:
         doc = self._coll.find_one({"source_email.message_id": message_id})
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def find_by_resume_hash(self, resume_hash: Optional[str]) -> Optional[CandidateRecord]:
         # A falsy hash finds nothing rather than everything. CV-less candidates
@@ -401,21 +412,110 @@ class CandidateRepository:
                     "kind": {"$in": list(SERVER_ATTACHMENT_KINDS)}, "sha256": resume_hash,
                 }},
             })
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def find_by_idempotency_key(self, key: Optional[str]) -> Optional[CandidateRecord]:
         """The candidate a previous call with this key created, if any."""
         if not key:
             return None
-        doc = self._coll.find_one({"idempotency_key": key})
-        return CandidateRecord.from_mongo(doc) if doc else None
+        doc = self._coll.find_one({"idempotency_key": key}) or self._coll.find_one(
+            {"idempotency_aliases": key}
+        )
+        return _record(doc) if doc else None
+
+    def find_bot_document(
+        self, wa_id: Optional[str], application_id: Optional[str] = None
+    ) -> Optional[CandidateRecord]:
+        """The bot's own copy of this conversation, if it reached here first.
+
+        The bot files a finished conversation into this collection directly as
+        well as through the intake. Such a row has none of the keys the other
+        lookups read, so without this the intake creates the person again
+        beside it. Only a row the CRM has not taken over yet is returned.
+        """
+        digits = "".join(ch for ch in str(wa_id or "") if ch.isdigit())
+        ors = [{"waId": digits}] if digits else []
+        if application_id:
+            ors.append({"applicationId": application_id})
+        if not ors:
+            return None
+        doc = self._coll.find_one(
+            {"profile": {"$exists": False}, "$or": ors}, sort=[("_id", ASCENDING)]
+        )
+        return _record(doc) if doc else None
+
+    def adopt_bot_document(
+        self, candidate_id: str, *, idempotency_key: Optional[str], phone_key: Optional[str]
+    ) -> bool:
+        """Turn the bot's own copy into a CRM record, in place.
+
+        In place because staff may already have reviewed it: the owner, the
+        verdict and the history stay where they are. What is added is the
+        profile and the keys every later lookup finds the person by.
+        """
+        doc = self._coll.find_one({**_id_filter(candidate_id), "profile": {"$exists": False}})
+        if not doc:
+            return False
+        shaped = whatsapp_compat.normalize(doc)
+        updates = {
+            field: shaped[field]
+            for field in ("profile", "source", "created_at", "ingested_at")
+            if shaped.get(field) is not None
+        }
+        if idempotency_key:
+            updates["idempotency_key"] = idempotency_key
+        if phone_key:
+            updates["phone_key"] = phone_key
+        try:
+            result = self._coll.update_one(
+                {"_id": doc["_id"], "profile": {"$exists": False}}, {"$set": updates}
+            )
+        except DuplicateKeyError:
+            # Another record already answers for this conversation.
+            return False
+        if result.modified_count:
+            log.info("Candidate %s, filed directly by the bot, is now a CRM record", candidate_id)
+        return bool(result.modified_count)
+
+    def list_sharing_number_or_file(
+        self, phones: Collection[str], file_hash: Optional[str], limit: int = 50
+    ) -> List[CandidateRecord]:
+        """Everyone with one of these numbers anywhere on the record, or this CV.
+
+        Possibilities, not matches: families and agents share numbers, and an
+        agent sends one file for several people. The caller compares names.
+        """
+        from app.db.dedup import normalize_phone
+
+        keys = sorted({key for key in map(normalize_phone, phones) if key})
+        ors: List[dict] = []
+        if keys:
+            digits = sorted({"".join(ch for ch in phone if ch.isdigit()) for phone in phones if phone})
+            ors += [
+                {"phone_key": {"$in": keys}},
+                {"contacts.key": {"$in": keys}},
+                # The bot's own shape: whole numbers with the country code.
+                {"contacts.normalized": {"$in": digits}},
+            ]
+        if file_hash:
+            ors += [
+                {"resume_hash": file_hash},
+                {"resume.sha256": file_hash},
+                {"profile.additional_info.cv_sha256": file_hash},
+            ]
+        if not ors:
+            return []
+        cursor = self._coll.find({"$or": ors, "profile": {"$exists": True}}).sort(
+            "created_at", ASCENDING
+        ).limit(limit)
+        return [_record(doc) for doc in cursor]
 
     def find_by_passport_key(self, key: Optional[str]) -> Optional[CandidateRecord]:
         """The canonical candidate holding this normalized passport number."""
         if not key:
             return None
         doc = self._coll.find_one({"passport_key": key}, sort=[("created_at", ASCENDING)])
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def find_by_email_key(self, email_key: Optional[str]) -> Optional[CandidateRecord]:
         """The canonical candidate holding this normalized address.
@@ -429,7 +529,7 @@ class CandidateRepository:
         doc = self._coll.find_one(
             {"email_key": email_key}, sort=[("created_at", ASCENDING)]
         )
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def find_by_email_or_phone(
         self, email_key: Optional[str], phone_key: Optional[str]
@@ -460,7 +560,7 @@ class CandidateRepository:
             # on the form is theirs too, unless somebody holds it outright.
             typed = [{f"website_applications.{key}": value} for part in ors for key, value in part.items()]
             doc = self._coll.find_one({"$or": typed}, sort=[("created_at", ASCENDING)])
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def find_by_website_email(self, email_key: Optional[str]) -> Optional[CandidateRecord]:
         """Whoever typed this address on the website, oldest first."""
@@ -469,7 +569,7 @@ class CandidateRepository:
         doc = self._coll.find_one(
             {"website_applications.email_key": email_key}, sort=[("created_at", ASCENDING)]
         )
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def list_by_phone_key(self, phone_key: Optional[str], limit: int = 50) -> List[CandidateRecord]:
         """Everyone on this number, or who typed it on the website, oldest first.
@@ -483,14 +583,14 @@ class CandidateRepository:
         cursor = self._coll.find(
             {"$or": [{"phone_key": phone_key}, {"website_applications.phone_key": phone_key}]}
         ).sort("created_at", ASCENDING).limit(limit)
-        return [CandidateRecord.from_mongo(doc) for doc in cursor]
+        return [_record(doc) for doc in cursor]
 
     def find_by_website_application(self, application_id: Optional[str]) -> Optional[CandidateRecord]:
         """The candidate a website application was already filed under, if any."""
         if not application_id:
             return None
         doc = self._coll.find_one({"website_applications.application_id": application_id})
-        return CandidateRecord.from_mongo(doc) if doc else None
+        return _record(doc) if doc else None
 
     def add_website_application(
         self,
@@ -552,7 +652,8 @@ class CandidateRepository:
 
         Fills a blank only. A record that already carries a key keeps it — that
         key names the conversation which created the record, and this one did
-        not. The filter, rather than a read-then-write, is what makes that true
+        not — and the new key goes into `idempotency_aliases`, so the person's
+        second number is recognised directly from then on. The filter, rather than a read-then-write, is what makes that true
         when two submissions arrive together.
 
         A `DuplicateKeyError` means another record claimed this key in between.
@@ -573,7 +674,17 @@ class CandidateRepository:
                 key, candidate_id,
             )
             return False
-        return bool(result.modified_count)
+        if result.modified_count:
+            return True
+        self._coll.update_one(
+            {**_id_filter(candidate_id), "idempotency_key": {"$ne": key}},
+            {"$addToSet": {"idempotency_aliases": key}},
+        )
+        return False
+
+    def add_contact(self, candidate_id: str, contact: "CandidateContact") -> None:
+        """Keep one more number on the candidate, beside the one they had."""
+        self._merge_contact(candidate_id, contact)
 
     # ---- writes ----------------------------------------------------------- #
     def insert(self, record: CandidateRecord, *, not_same_as: Collection[str] = ()) -> str:
@@ -1023,11 +1134,17 @@ class CandidateRepository:
         # The dedup keys are derived, so they follow whatever the phone became.
         if profile.phone:
             updates["phone_key"] = normalize_phone(profile.phone)
-        if profile.email:
-            updates["email_key"] = normalize_email(profile.email)
+        email_key = normalize_email(profile.email)
+        if email_key:
+            # `email_key` is unique, and an address somebody else already holds
+            # used to fail the whole delivery: the person's answers and their CV
+            # never arrived. Such an address is simply not claimed.
+            owner = self._coll.find_one({"email_key": email_key}, {"_id": 1})
+            if owner is None or str(owner["_id"]) == str(candidate_id):
+                updates["email_key"] = email_key
 
         updates["updated_at"] = utcnow()
-        self._coll.update_one(_id_filter(candidate_id), {"$set": updates})
+        self._write_with_keys(candidate_id, updates, {})
         log.info("Refreshed WhatsApp profile fields on candidate %s", candidate_id)
 
     def set_nationality_check(self, candidate_id: str, check: Optional[NationalityCheck]) -> None:
@@ -1093,9 +1210,32 @@ class CandidateRepository:
             return
 
         updates["updated_at"] = utcnow()
-        self._coll.update_one({"_id": candidate_id}, {"$set": updates})
+        self._coll.update_one(_id_filter(candidate_id), {"$set": updates})
         log.info("Refreshed WhatsApp sections on candidate %s: %s",
                  candidate_id, ", ".join(k for k in updates if k != "updated_at"))
+
+    def attach_shared_resume(self, candidate_id: str, resume: "StoredResume") -> bool:
+        """Attach a CV that may also be another candidate's.
+
+        Agents and families send one file for several people, so two people
+        holding the same file is ordinary. Each has to be able to be opened. The
+        first keeps `resume_hash`, which is unique and says whose file an
+        emailed copy belongs to; the second gets the file without it.
+        """
+        from app.core.models import utcnow
+
+        try:
+            return self.attach_resume(candidate_id, resume)
+        except DuplicateKeyError:
+            result = self._coll.update_one(
+                _id_filter(candidate_id),
+                {
+                    "$set": {"resume": resume.model_dump(mode="python"), "updated_at": utcnow()},
+                    "$unset": {"resume_hash": ""},
+                },
+            )
+            log.info("Candidate %s has the same resume file as another candidate", candidate_id)
+            return bool(result.matched_count)
 
     def attach_resume(self, candidate_id: str, resume: "StoredResume") -> bool:
         """Hang a stored résumé on a candidate that already exists.

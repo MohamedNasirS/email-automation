@@ -5484,17 +5484,9 @@ def upload_candidate_resume(
     except ResumeRejected as exc:
         return JSONResponse(status_code=422, content={"code": exc.code, "detail": exc.message})
 
-    try:
-        attached = repository.attach_resume(candidate_id, stored)
-    except DuplicateKeyError:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "code": "duplicate_resume",
-                "detail": "this resume is already on another candidate",
-            },
-        )
-    if not attached:
+    # The same file on two people is ordinary: one agent, one family. Refusing it
+    # left the second person with no CV to open.
+    if not repository.attach_shared_resume(candidate_id, stored):
         raise HTTPException(status_code=404, detail="Candidate not found")
 
     return {
