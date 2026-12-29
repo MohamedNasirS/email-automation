@@ -17799,6 +17799,19 @@ body {
   white-space: nowrap;
 }
 
+.ds-review-time {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.ds-review-time small {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
 .ds-sla.is-soon {
   background: var(--warning-fill);
   color: var(--warning-ink);

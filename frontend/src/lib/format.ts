@@ -24,6 +24,19 @@ export function formatDateFull(date: Date): string {
   return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
 }
 
+/** "today, 7:31 PM", "yesterday, 9:05 AM", "Dec 27, 4:10 PM" */
+export function formatWhen(value: string | null | undefined, now: Date = new Date()): string {
+  const date = new Date(value ?? "");
+  if (Number.isNaN(date.getTime())) return "—";
+  const hour = date.getHours();
+  const minute = date.getMinutes().toString().padStart(2, "0");
+  const time = `${hour % 12 || 12}:${minute} ${hour < 12 ? "AM" : "PM"}`;
+  const midnight = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const daysAgo = Math.round((midnight(now) - midnight(date)) / 86400000);
+  const day = daysAgo === 0 ? "today" : daysAgo === 1 ? "yesterday" : formatDayShort(date);
+  return `${day}, ${time}`;
+}
+
 /** Thousands-separated integer, locale-independent. */
 export function formatInt(value: number): string {
   if (!Number.isFinite(value)) return "—";

@@ -44,7 +44,7 @@ import {
   type CandidateRecord,
 } from "@/lib/api";
 import Select from "@/components/ui/Select";
-import { formatInt, initialsOf, timeAgo } from "@/lib/format";
+import { formatInt, formatWhen, initialsOf, timeAgo } from "@/lib/format";
 import { useRouteState } from "@/lib/route";
 
 interface StaffDashboardProps {
@@ -112,11 +112,13 @@ function hoursRemaining(
   return slaHours - elapsed;
 }
 
+/** In words: "2d left" beside a new profile was read as "came in 2 days ago". */
 function formatHours(hours: number): string {
   const total = Math.abs(hours);
-  if (total < 1) return `${Math.max(1, Math.round(total * 60))}m`;
-  if (total < 24) return `${total < 10 ? total.toFixed(1) : Math.round(total)}h`;
-  return `${Math.round(total / 24)}d`;
+  const of = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+  if (total < 1) return of(Math.max(1, Math.round(total * 60)), "minute");
+  if (total < 36) return of(Math.round(total), "hour");
+  return of(Math.round(total / 24), "day");
 }
 
 function nameOf(candidate: CandidateRecord): string {
@@ -590,7 +592,7 @@ export default function StaffDashboard({
                 <tr>
                   <th>Candidate</th>
                   <th>Skills</th>
-                  <th>Time left</th>
+                  <th>Time to review</th>
                   <th>Status</th>
                   <th>Score</th>
                   <th className="is-actions" aria-label="Actions">Actions</th>
@@ -650,17 +652,20 @@ export default function StaffDashboard({
                             {candidate.assigned_at ? timeAgo(candidate.assigned_at) : "—"}
                           </span>
                         ) : (
-                          <span
-                            className={`ds-sla ${
-                              left <= 0
-                                ? "is-over"
-                                : left <= slaHours * AT_RISK_FRACTION
-                                  ? "is-soon"
-                                  : ""
-                            }`}
-                          >
-                            <Clock size={12} />
-                            {left <= 0 ? `${formatHours(left)} over` : `${formatHours(left)} left`}
+                          <span className="ds-review-time">
+                            <span
+                              className={`ds-sla ${
+                                left <= 0
+                                  ? "is-over"
+                                  : left <= slaHours * AT_RISK_FRACTION
+                                    ? "is-soon"
+                                    : ""
+                              }`}
+                            >
+                              <Clock size={12} />
+                              {left <= 0 ? `${formatHours(left)} late` : `${formatHours(left)} to review`}
+                            </span>
+                            <small>Came to you {formatWhen(candidate.assigned_at)}</small>
                           </span>
                         )}
                       </td>
