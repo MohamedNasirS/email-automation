@@ -39,6 +39,7 @@ import CandidateMatchPanel from "@/components/matching/CandidateMatchPanel";
 import JobOrderTermsFields, { JobOrderTermsSpecs, cleanTerms, termsDraft, type TermsDraft } from "@/components/jobOrders/JobOrderTermsFields";
 import WebsiteListingFields, { cleanWebsite, websiteDefaults } from "@/components/jobOrders/WebsiteListingFields";
 import JobPosterField from "@/components/jobOrders/JobPosterField";
+import SkipAgentsField from "@/components/jobOrders/SkipAgentsField";
 import DatePicker from "@/components/ui/DatePicker";
 import Select from "@/components/ui/Select";
 import StatTile, { type StatTone } from "@/components/ui/StatTile";
@@ -709,6 +710,7 @@ export default function JobOrders({
   // own handling staff member in the Sourcing Hub.
   const [newPoster, setNewPoster] = useState<string | undefined>(undefined);
   const [editPoster, setEditPoster] = useState<string | undefined>(undefined);
+  const [newSkipAgents, setNewSkipAgents] = useState(false);
 
   // Gender, process time and B2B rate.
   const [newTerms, setNewTerms] = useState<TermsDraft>(() => termsDraft());
@@ -1055,6 +1057,7 @@ export default function JobOrders({
       website: cleanWebsite(newWebsite),
       terms: cleanTerms(newTerms),
       posterUrl: newPoster,
+      ...(newSkipAgents ? { skipAgents: true } : {}),
     };
 
     activity(`Created job order: ${newRecord.title} (${newRecord.client}) — ${newRecord.headcount} seat${newRecord.headcount === 1 ? "" : "s"}.`, "success");
@@ -1077,6 +1080,7 @@ export default function JobOrders({
     setNewWebsite(websiteDefaults());
     setNewTerms(termsDraft());
     setNewPoster(undefined);
+    setNewSkipAgents(false);
   };
 
   const handleDeleteOrder = (id: string) => {
@@ -2822,6 +2826,8 @@ export default function JobOrders({
                     onChange={(e) => setInternalNotes(e.target.value)}
                   />
                 </div>
+
+                <SkipAgentsField checked={newSkipAgents} onChange={setNewSkipAgents} />
               </div>
 
               <div className="modal-footer">

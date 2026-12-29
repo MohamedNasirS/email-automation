@@ -245,6 +245,19 @@ def test_switch_on_without_a_bot_sends_nothing(db):
     post.assert_not_called()
 
 
+def test_an_order_kept_from_agents_messages_nobody_and_is_not_given_to_the_bot(db):
+    from app.agent_whatsapp import open_job_order_facts
+
+    kept = {**ORDER, "skipAgents": True}
+    with _enabled(), patch.object(agent_whatsapp, "_post") as post:
+        assert broadcast_job_order(kept, database=db) == {"sent": 0, "reason": "kept_from_agents"}
+        post.assert_not_called()
+        post.return_value = True
+        assert broadcast_job_order({**ORDER, "skipAgents": False}, database=db)["sent"] == 3
+    db["job_orders"].insert_one({**kept, "id": "ORD-KEPT"})
+    assert open_job_order_facts(db) == []
+
+
 def test_each_agent_gets_the_order_and_its_remarks_but_not_the_client(db):
     with _enabled(), patch.object(agent_whatsapp, "_post", return_value=True) as post:
         result = broadcast_job_order(ORDER, database=db)

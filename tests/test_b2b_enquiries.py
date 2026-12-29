@@ -539,6 +539,19 @@ def test_converting_raises_a_job_order_and_stamps_the_enquiry(client):
     assert len(client.job_orders.docs) == 1
 
 
+def test_an_enquiry_can_be_converted_without_telling_the_agents(client):
+    for ticked in (True, False):
+        post_enquiry(client, idempotency_key=f"whatsapp/111/919876543210/enq-{ticked}")
+        enquiry_id = client.enquiries.docs[-1]["id"]
+        with patch("app.agent_whatsapp.start_job_order_broadcast") as started:
+            order = client.post(
+                f"/b2b-enquiries/{enquiry_id}/convert",
+                json={"title": "Welder", "client": "Sample Client", "headcount": 2, "skip_agents": ticked},
+            ).json()["job_order"]
+        assert order.get("skipAgents", False) is ticked
+        assert started.call_args.args[0].get("skipAgents", False) is ticked
+
+
 def test_converting_twice_is_refused(client):
     """The second call raises a second requisition for one vacancy, and the
     recruiter who made it has no way of knowing — both orders look real."""

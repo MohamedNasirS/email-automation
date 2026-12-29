@@ -2192,6 +2192,7 @@ export interface ConvertEnquiryPayload {
   industry?: string;
   designation?: string;
   destination_country?: string;
+  skip_agents?: boolean;
 }
 
 /** Raise the job order this enquiry asked for, and stamp the enquiry with it. */

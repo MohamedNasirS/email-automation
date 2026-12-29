@@ -30,6 +30,7 @@ import {
 
 import CallLink from "@/components/CallLink";
 import StatTile, { type StatTone } from "@/components/ui/StatTile";
+import SkipAgentsField from "@/components/jobOrders/SkipAgentsField";
 import Select from "@/components/ui/Select";
 import DatePicker from "@/components/ui/DatePicker";
 import { useModalFocus } from "@/components/ui/useModalFocus";
@@ -191,6 +192,7 @@ interface ConvertForm {
   skills: string;
   description: string;
   dueDate: string;
+  skipAgents: boolean;
 }
 
 function convertDefaults(enquiry: B2BEnquiryRecord): ConvertForm {
@@ -208,6 +210,7 @@ function convertDefaults(enquiry: B2BEnquiryRecord): ConvertForm {
     skills: (enquiry.skills || []).join(", "),
     description: (enquiry.requirement || "").trim(),
     dueDate: defaultDueDate(),
+    skipAgents: false,
   };
 }
 
@@ -507,6 +510,7 @@ export default function B2BEnquiries({ onActivity, canReassign = false }: B2BEnq
         description: convertForm.description.trim(),
         due_date: convertForm.dueDate,
         destination_country: open.destination_country || "",
+        skip_agents: convertForm.skipAgents,
       });
       if (res.enquiry) applyUpdate(res.enquiry);
       activity(
@@ -1352,6 +1356,11 @@ function EnquiryDialog({
                   working the order can act on.
                 </span>
               </div>
+
+              <SkipAgentsField
+                checked={form?.skipAgents ?? false}
+                onChange={(skipAgents) => onFormChange({ skipAgents })}
+              />
 
               {error && (
                 <p className="sh-form-error" role="alert">

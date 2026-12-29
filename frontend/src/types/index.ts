@@ -1244,6 +1244,8 @@ export interface JobOrderRecord {
   website?: JobOrderWebsite;
   /** Who may apply, the process, the money, and the paperwork — see `JobOrderTerms`. */
   terms?: JobOrderTerms;
+  /** "Don't send to agents" was ticked: no agent is messaged about this order. */
+  skipAgents?: boolean;
 }
 
 export type JobOrderStatus = JobOrderRecord["status"];

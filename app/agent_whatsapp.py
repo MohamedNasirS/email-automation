@@ -12,6 +12,9 @@ budget, the same split as `app/staff_whatsapp.py`.
 * **Agents only.** Sourcing Hub rows with `type == "agent"` and
   `status == "ACTIVE"`, one message per agent, to the primary contact. Clients
   and associations are never messaged.
+* **Unless staff said not to.** An order created with "Don't send to agents"
+  ticked (`skipAgents`) is never sent to them, nor given to the bot to answer
+  them from.
 * **By country.** An agent lists the destinations they recruit for
   (`destinationCountries` on their Sourcing Hub record) and hears only about
   orders for one of them. The Sourcing Hub offers five groups (Singapore,
@@ -198,6 +201,11 @@ def terms_facts(order: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def kept_from_agents(order: Dict[str, Any]) -> bool:
+    """Whether staff ticked "Don't send to agents" on this order."""
+    return order.get("skipAgents") is True
+
+
 def agent_job_order_facts(order: Dict[str, Any]) -> Dict[str, Any]:
     """Everything about one job order an agent may be told, and nothing else.
 
@@ -226,13 +234,13 @@ OPEN_ORDERS_FOR_AGENTS = 25
 def open_job_order_facts(database, limit: int = OPEN_ORDERS_FOR_AGENTS) -> List[Dict[str, Any]]:
     """The open job orders, newest first, as agents may be told about them.
 
-    Every open order (status OPEN), whatever its country: the broadcast only
+    Every open order (status OPEN) not kept from them, whatever its country: the broadcast only
     chooses whom to message first, and the same facts are on the public
     Current Jobs page, so answering an agent from them shares nothing new.
     """
     rows: List[Dict[str, Any]] = []
     for order in database["job_orders"].find({}).sort("_id", -1):
-        if _text(order.get("status")).upper() != "OPEN" or not _text(order.get("id")):
+        if _text(order.get("status")).upper() != "OPEN" or not _text(order.get("id")) or kept_from_agents(order):
             continue
         rows.append(agent_job_order_facts(order))
         if len(rows) >= limit:
@@ -250,6 +258,9 @@ def broadcast_job_order(order: Dict[str, Any], *, database=None) -> Dict[str, An
             return {"sent": 0, "reason": "no_order_id"}
         if _text(order.get("status")).upper() != "OPEN":
             return {"sent": 0, "reason": "not_open"}
+        if kept_from_agents(order):
+            log.info("Job order %s not sent to agents: staff asked for none", order_id)
+            return {"sent": 0, "reason": "kept_from_agents"}
 
         if database is None:
             from app.db.mongo import get_db

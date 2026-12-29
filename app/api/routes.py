@@ -2712,6 +2712,8 @@ class ConvertEnquiryIn(BaseModel):
     industry: str = ""
     designation: str = ""
     destination_country: str = ""
+    #: "Don't send to agents": raise the order without messaging them.
+    skip_agents: bool = False
 
 
 @app.get("/b2b-enquiries")
@@ -2886,6 +2888,7 @@ def convert_b2b_enquiry(
         # Where this requisition came from, so the Job Orders screen can point
         # back at the conversation that produced it.
         "sourceEnquiryId": enquiry_id,
+        **({"skipAgents": True} if payload.skip_agents else {}),
     }
     get_db()["job_orders"].insert_one(dict(order))
     order.pop("_id", None)
