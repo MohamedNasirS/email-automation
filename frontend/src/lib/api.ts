@@ -1174,10 +1174,10 @@ export function setAttendanceLeave(payload: {
 
 /**
  * What a finance manager's edit sets a day to. Present, work from home and
- * official duty pay the full day; absent deducts it; `calculated` works the
+ * official duty pay the full day; a weekly off owes nothing; absent deducts it; `calculated` works the
  * day out from the check-in and check-out, so late or early time still counts.
  */
-export type AttendanceCorrectionStatus = "P" | "WFH" | "OD" | "A" | "calculated";
+export type AttendanceCorrectionStatus = "P" | "WFH" | "OD" | "WO" | "A" | "calculated";
 
 /** A finance manager's (or Super Admin's) edit of one employee's day. Times are HH:mm office time. */
 export function correctAttendance(payload: {

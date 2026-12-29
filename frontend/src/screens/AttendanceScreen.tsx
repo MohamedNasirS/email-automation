@@ -99,6 +99,7 @@ const CORRECTION_STATUS: Record<AttendanceCorrectionStatus, string> = {
   P: "Present",
   WFH: "Work from home",
   OD: "Official duty",
+  WO: "Weekly off",
   calculated: "Work it out from check-in / check-out",
   A: "Absent",
 };
@@ -108,6 +109,7 @@ const CORRECTION_NOTE: Record<AttendanceCorrectionStatus, string> = {
   P: "Present pays the full day. The check-in and check-out are optional and kept on record.",
   WFH: "Work from home pays the full day. The times are optional and kept on record.",
   OD: "Official duty pays the full day. The times are optional and kept on record.",
+  WO: "A weekly off has no work due, so nothing is deducted. The Sunday of that week does not change.",
   calculated: "Late or early time is charged from these times, after permission and grace. A time left blank keeps the punch already recorded.",
   A: "Absent deducts the full day.",
 };
@@ -205,6 +207,11 @@ function clockOf(value?: string | null): string {
     minute: "2-digit",
     hourCycle: "h23",
   }).format(new Date(value));
+}
+
+/** Whether a check-in and check-out make sense for the chosen status. */
+function takesTimes(status: AttendanceCorrectionStatus): boolean {
+  return status !== "A" && status !== "WO";
 }
 
 /** The status an edit form should start from for a day as it reads now. */
@@ -742,16 +749,16 @@ export default function AttendanceScreen({ user, onToast }: Props) {
   const saveCorrection = async () => {
     if (!employeeId) return onToast("Select an employee first", "info");
     if (!editRemarks.trim()) return onToast("Enter remarks for this change", "info");
-    const absent = editStatus === "A";
-    if (!absent && editIn && editOut && editOut <= editIn) return onToast("Check-out must be after check-in", "info");
+    const timed = takesTimes(editStatus);
+    if (timed && editIn && editOut && editOut <= editIn) return onToast("Check-out must be after check-in", "info");
     setBusy(true);
     try {
       await correctAttendance({
         employee_id: employeeId,
         attendance_date: editDate,
         status: editStatus,
-        check_in: absent ? null : editIn || null,
-        check_out: absent ? null : editOut || null,
+        check_in: timed ? editIn || null : null,
+        check_out: timed ? editOut || null : null,
         remarks: editRemarks.trim(),
       });
       setEditRemarks("");
@@ -970,7 +977,7 @@ export default function AttendanceScreen({ user, onToast }: Props) {
               <div className="attendance-form">
                 <label>Date<DatePicker value={editDate} onChange={pickEditDate} ariaLabel="Date to edit" clearable={false} max={today} /></label>
                 <label>Mark as<Select value={editStatus} onChange={(value) => setEditStatus(value as AttendanceCorrectionStatus)} ariaLabel="Corrected attendance" options={Object.entries(CORRECTION_STATUS).map(([value, label]) => ({ value, label }))} /></label>
-                {editStatus !== "A" && <>
+                {takesTimes(editStatus) && <>
                   <label>Check in<TimePicker value={editIn} onChange={setEditIn} ariaLabel="Check-in time" /></label>
                   <label>Check out<TimePicker value={editOut} onChange={setEditOut} ariaLabel="Check-out time" /></label>
                 </>}
@@ -980,7 +987,7 @@ export default function AttendanceScreen({ user, onToast }: Props) {
                 </p>
                 <label className="is-wide">Remarks<textarea rows={2} value={editRemarks} onChange={(event) => setEditRemarks(event.target.value)} placeholder="Why is this being changed? e.g. forgot to punch, confirmed by the branch" /></label>
                 <div className="attendance-form-actions">
-                  {editStatus !== "A" && (editIn || editOut) && (
+                  {takesTimes(editStatus) && (editIn || editOut) && (
                     <button type="button" className="ds-ghost-btn" onClick={() => { setEditIn(""); setEditOut(""); }}>
                       <X size={15} /> Clear times
                     </button>

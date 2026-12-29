@@ -196,6 +196,24 @@ def test_a_weekly_off_marked_present_is_a_paid_working_day(env):
     assert day["unpaid_minutes"] == 0
 
 
+def test_marking_a_day_weekly_off_deducts_nothing_and_leaves_the_sunday_alone(env):
+    assert env.day("staff-1", DAY)["unpaid_minutes"] == 480
+
+    day = correct_attendance(edit(status="WO", remarks="Took the off this day"), editor=FINANCE)["attendance"]
+
+    assert day["status"] == "WO"
+    assert day["unpaid_minutes"] == day["required_shift_minutes"] == day["actual_covered_minutes"] == 0
+    assert calculate_month([day])[0]["unpaid_minutes"] == 0
+    assert "Weekly off" in Notifications.sent[-1][1]["message"]
+    sunday = DAY + timedelta(days=6 - DAY.weekday())
+    assert env.day("staff-1", sunday)["status"] == "WO"
+
+
+def test_a_weekly_off_takes_no_times():
+    with pytest.raises(ValidationError):
+        edit(status="WO", check_in=time(10, 0))
+
+
 def test_a_corrected_day_counts_as_the_start_of_attendance(env):
     """Somebody with no punches at all who is marked present must show in the month."""
     assert env.repository.attendance_start_date("staff-1") is None

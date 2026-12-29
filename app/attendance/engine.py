@@ -344,7 +344,7 @@ def settled_day(
     """A day whose result a finance manager or Super Admin decided outright.
 
     Present, work from home and official duty cover the whole duty, so nothing
-    is unpaid; absent charges all of it. The punches only supply the check-in
+    is unpaid; a weekly off owes nothing at all; absent charges all of it. The punches only supply the check-in
     and check-out shown with the day, never a deduction — a correction to
     Present is how a manager says the day is paid in full. Before this existed
     a status override changed the label alone, and payroll, which sums
@@ -353,7 +353,7 @@ def settled_day(
     policy = policy or AttendancePolicy()
     shift = shift or Shift()
     start, end = shift_bounds(day, shift, policy.timezone_name)
-    required = required_shift_minutes(shift, policy, day)
+    required = 0 if status in _NO_DUTY_STATUSES else required_shift_minutes(shift, policy, day)
     ordered = sorted(((as_utc(p["occurred_at"]), p["action"]) for p in punches), key=lambda item: item[0])
     check_ins = [ts for ts, action in ordered if action == "check_in"]
     check_outs = [ts for ts, action in ordered if action == "check_out"]

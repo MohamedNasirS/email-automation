@@ -116,10 +116,10 @@ class AttendanceCorrectionRequest(BaseModel):
     """A finance manager's (or Super Admin's) edit of one employee's day.
 
     `status` decides the day's pay outright — Present, Work from home and
-    Official duty pay the full day, Absent deducts it — except `calculated`,
-    which keeps the normal rules and works the day out from the check-in and
-    check-out, so late or early time is still charged. See
-    `AttendanceService.day`.
+    Official duty pay the full day, Weekly off owes nothing, Absent deducts it
+    — except `calculated`, which keeps the normal rules and works the day out
+    from the check-in and check-out, so late or early time is still charged.
+    See `AttendanceService.day`.
 
     `check_in` and `check_out` are office wall-clock times on
     `attendance_date`. Each one given replaces that day's recorded punches of
@@ -129,7 +129,7 @@ class AttendanceCorrectionRequest(BaseModel):
 
     employee_id: str = Field(min_length=1)
     attendance_date: date
-    status: Literal["P", "WFH", "OD", "A", "calculated"]
+    status: Literal["P", "WFH", "OD", "WO", "A", "calculated"]
     check_in: time | None = None
     check_out: time | None = None
     remarks: str = Field(min_length=1, max_length=1000)
@@ -146,6 +146,8 @@ class AttendanceCorrectionRequest(BaseModel):
     def times_must_make_sense(self):
         if self.status == "A" and (self.check_in or self.check_out):
             raise ValueError("an absent day has no check-in or check-out time")
+        if self.status == "WO" and (self.check_in or self.check_out):
+            raise ValueError("a weekly off has no check-in or check-out time")
         if self.check_in and self.check_out and self.check_out <= self.check_in:
             raise ValueError("check-out must be after check-in")
         return self

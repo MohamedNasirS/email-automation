@@ -951,6 +951,7 @@ _CORRECTION_LABELS = {
     "P": "Present",
     "WFH": "Work from home",
     "OD": "Official duty",
+    "WO": "Weekly off",
     "A": "Absent",
     "calculated": "the corrected check-in/check-out times",
 }
