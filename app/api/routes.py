@@ -2645,6 +2645,17 @@ def _enquiry_json(doc: dict) -> dict:
         value = out.get(field)
         if isinstance(value, _dt):
             out[field] = value.isoformat()
+    # What a screen can use of each file. Where it is stored stays here.
+    out["documents"] = {
+        kind: {
+            "filename": block.get("filename"),
+            "mime_type": block.get("mime_type"),
+            "size": block.get("size"),
+            "received_at": block["received_at"].isoformat()
+            if isinstance(block.get("received_at"), _dt) else block.get("received_at"),
+        }
+        for kind, block in (doc.get("documents") or {}).items()
+    }
     return out
 
 
@@ -2771,6 +2782,42 @@ def get_b2b_enquiry(enquiry_id: str, user: dict = Depends(current_user)) -> dict
     if not doc:
         raise HTTPException(status_code=404, detail="Enquiry not found")
     return _enquiry_json(doc)
+
+
+@app.get("/b2b-enquiries/{enquiry_id}/documents/{kind}/file")
+def download_b2b_document(
+    enquiry_id: str, kind: str, user: dict = Depends(current_user)
+) -> Response:
+    """A company certificate or an identity card the sender gave the bot.
+
+    The card is for administrators only, as it is on a candidate.
+    """
+    from app.db.b2b_enquiries import get_enquiry
+    from app.services import enquiry_documents, identity_files
+
+    doc = get_enquiry(enquiry_id, _b2b_scope(user))
+    if not doc:
+        raise HTTPException(status_code=404, detail="Enquiry not found")
+    if kind in enquiry_documents.RESTRICTED_KINDS and user.get("role") != ADMIN_ROLE:
+        raise HTTPException(
+            status_code=403,
+            detail="An identity card can only be opened by an administrator.",
+        )
+    block = (doc.get("documents") or {}).get(kind)
+    if not block:
+        raise HTTPException(status_code=404, detail="This document was not received")
+
+    try:
+        data = enquiry_documents.load(block)
+    except identity_files.IdentityFileMissing as exc:
+        log.warning("The %s of B2B enquiry %s is not in storage: %s", kind, enquiry_id, exc)
+        raise HTTPException(status_code=404, detail="The file is no longer in storage") from exc
+    except identity_files.IdentityFileUnavailable as exc:
+        log.warning("The %s of B2B enquiry %s could not be read: %s", kind, enquiry_id, exc)
+        raise HTTPException(
+            status_code=503, detail="The file could not be read just now. Try again."
+        ) from exc
+    return _attachment_response(data, block.get("mime_type"), block.get("filename") or kind)
 
 
 @app.patch("/b2b-enquiries/{enquiry_id}")
@@ -2921,10 +2968,13 @@ def delete_b2b_enquiry(enquiry_id: str, user: dict = Depends(require_page("b2b-e
     keeps the record of what was asked for. This is for the enquiries that
     should never have been filed.
     """
-    from app.db.b2b_enquiries import delete_enquiry
+    from app.db.b2b_enquiries import delete_enquiry, get_enquiry
+    from app.services import enquiry_documents
 
-    if not delete_enquiry(enquiry_id):
+    doc = get_enquiry(enquiry_id)
+    if not doc or not delete_enquiry(enquiry_id):
         raise HTTPException(status_code=404, detail="Enquiry not found")
+    enquiry_documents.discard_all(doc)
     log.info("B2B enquiry %s deleted by %s", enquiry_id, user.get("email"))
     return {"status": "deleted", "id": enquiry_id}
 
@@ -5660,6 +5710,13 @@ class B2BEnquiryIn(BaseModel):
     wa_user_id: str | None = Field(default=None, max_length=100)
 
 
+def _enquiry_changed(enquiry_id: str) -> None:
+    """Have open B2B Enquiries screens reload. The bot's enquiries have no owner."""
+    from app.notifications import publish_work_changed
+
+    publish_work_changed("b2b_enquiries_changed", enquiry_id, [], users=users)
+
+
 @app.post("/b2b-enquiries", status_code=201)
 def create_b2b_enquiry(
     payload: B2BEnquiryIn,
@@ -5682,7 +5739,9 @@ def create_b2b_enquiry(
     from app.db.b2b_enquiries import record_enquiry
 
     doc, created = record_enquiry(payload.model_dump(exclude_none=True), source="whatsapp")
-    if not created:
+    if created:
+        _enquiry_changed(doc["id"])
+    else:
         response.status_code = 200
 
     log.info(
@@ -5702,6 +5761,44 @@ def create_b2b_enquiry(
         # the agent is the one the CRM stored, rather than assuming it.
         "enquiry": _enquiry_json(doc),
     }
+
+
+@app.post("/b2b-enquiries/{enquiry_id}/documents/{kind}")
+def attach_b2b_document(
+    enquiry_id: str,
+    kind: str,
+    file: UploadFile = File(...),
+    _service: None = Depends(require_service_key),
+):
+    """One file for an enquiry already filed: a company certificate or an ID card.
+
+    Safe to repeat. The same bytes again change nothing, and different bytes
+    replace what was there.
+    """
+    from app.db.b2b_enquiries import get_enquiry
+    from app.services import enquiry_documents, identity_files
+
+    if kind not in enquiry_documents.KINDS:
+        raise HTTPException(status_code=404, detail=f"'{kind}' is not a document of an enquiry")
+    doc = get_enquiry(enquiry_id)
+    if not doc:
+        return JSONResponse(
+            status_code=404,
+            content={"code": "enquiry_not_found", "detail": "No enquiry with that id"},
+        )
+    # One byte past the limit is enough to know it is too large.
+    data = file.file.read(identity_files.MAX_IDENTITY_BYTES + 1)
+    try:
+        updated = enquiry_documents.store(doc, kind, data, file.content_type)
+    except identity_files.IdentityRejected as exc:
+        return JSONResponse(status_code=422, content={"code": exc.code, "detail": exc.message})
+    if not updated:
+        return JSONResponse(
+            status_code=404,
+            content={"code": "enquiry_not_found", "detail": "No enquiry with that id"},
+        )
+    _enquiry_changed(enquiry_id)
+    return {"success": True, "enquiry_id": enquiry_id, "kind": kind}
 
 
 # --------------------------------------------------------------------------- #

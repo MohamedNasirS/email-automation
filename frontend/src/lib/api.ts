@@ -2207,6 +2207,12 @@ export function convertB2BEnquiryAPI(
   });
 }
 
+/** One file of an enquiry. Identity cards answer 403 to anyone but an administrator. */
+export function b2bDocumentUrl(enquiryId: string, kind: string): string {
+  const query = candidateReadQuery(undefined, getToken());
+  return `${API_BASE}/b2b-enquiries/${enquiryId}/documents/${kind}/file${query}`;
+}
+
 export function deleteB2BEnquiryAPI(enquiryId: string): Promise<{ status: string }> {
   return request<{ status: string }>(`/b2b-enquiries/${enquiryId}`, { method: "DELETE" });
 }

@@ -11,6 +11,7 @@ import {
   CheckCircle,
   Clock,
   Copy,
+  Download,
   Globe,
   Hash,
   Inbox,
@@ -44,8 +45,10 @@ import {
   deleteB2BEnquiryAPI,
   listB2BAssigneesAPI,
   assignB2BEnquiryAPI,
+  b2bDocumentUrl,
   type B2BEnquiryRecord,
 } from "@/lib/api";
+import { saveFile } from "@/lib/download";
 import { CACHE_KEYS, readCache, writeCache } from "@/lib/localCache";
 import { subscribeRealtime } from "@/lib/realtime";
 import { useResetOn, useRouteParam, useRouteState } from "@/lib/route";
@@ -108,13 +111,25 @@ const PARTY_LABEL: Record<string, string> = {
   agent: "Agent",
   association: "Associate",
   client: "Client",
+  // The bot does not ask which of the three they are.
+  unspecified: "Business",
 };
 
 const PARTY_ICON: Record<string, React.ReactNode> = {
   agent: <User size={11} />,
   association: <Users size={11} />,
   client: <Briefcase size={11} />,
+  unspecified: <Building2 size={11} />,
 };
+
+/** The files of an enquiry, in the order the bot asks for them. Only the first
+ *  two are expected of everybody; the others are shown when they are there. */
+const DOCUMENTS: { kind: string; label: string; expected?: boolean; adminOnly?: boolean }[] = [
+  { kind: "company_certificate", label: "Company certificate", expected: true },
+  { kind: "aadhaar_front", label: "Aadhaar card", expected: true, adminOnly: true },
+  { kind: "aadhaar_back", label: "Aadhaar card, back", adminOnly: true },
+  { kind: "id_proof", label: "ID proof", adminOnly: true },
+];
 
 /** Where an enquiry came in from. Older records say nothing, and are the bot's. */
 const SOURCE_META: Record<string, { label: string; className: string; icon: LucideIcon }> = {
@@ -219,9 +234,11 @@ interface B2BEnquiriesProps {
   onActivity?: (message: string, type?: LogEntry["type"]) => void;
   /** Admins and managers, who may give a website request to somebody else. */
   canReassign?: boolean;
+  /** Administrators can open the identity cards the bot collected. */
+  isAdmin?: boolean;
 }
 
-export default function B2BEnquiries({ onActivity, canReassign = false }: B2BEnquiriesProps) {
+export default function B2BEnquiries({ onActivity, canReassign = false, isAdmin = false }: B2BEnquiriesProps) {
   const activity = useCallback(
     (message: string, type: LogEntry["type"] = "info") => onActivity?.(message, type),
     [onActivity],
@@ -896,6 +913,7 @@ export default function B2BEnquiries({ onActivity, canReassign = false }: B2BEnq
           onFormChange={(patch) => setConvertForm((prev) => (prev ? { ...prev, ...patch } : prev))}
           onStatus={(status) => void handleStatus(open, status)}
           ownOnly={ownOnly}
+          isAdmin={isAdmin}
           assignees={canReassign && open.source === "website" ? assignees : null}
           onReassign={(staffId) => void handleReassign(open, staffId)}
           onSaveNotes={async (notes) => {
@@ -1009,12 +1027,75 @@ interface EnquiryDialogProps {
   onStatus: (status: EnquiryStatus) => void;
   /** This account sees only requests given to it: it may not convert or delete. */
   ownOnly: boolean;
+  /** Identity cards open for administrators only. */
+  isAdmin: boolean;
   /** Who a website request can be given to; null when this one cannot be moved here. */
   assignees: { id: string; name: string }[] | null;
   onReassign: (staffId: string) => void;
   onSaveNotes: (notes: string) => Promise<void>;
   onConvert: (event: React.FormEvent) => void;
   onDelete: () => void;
+}
+
+/** The certificate and identity card the bot collected, each one a download. */
+function EnquiryDocuments({ enquiry, isAdmin }: { enquiry: B2BEnquiryRecord; isAdmin: boolean }) {
+  const [fetching, setFetching] = useState("");
+  const [problem, setProblem] = useState("");
+  const received = enquiry.documents ?? {};
+  // Somebody who gave another ID proof was never asked for an Aadhaar.
+  const rows = DOCUMENTS.filter(
+    ({ kind, expected }) =>
+      received[kind] || (expected && !(kind === "aadhaar_front" && received.id_proof)),
+  );
+
+  const download = async (kind: string, label: string) => {
+    setFetching(kind);
+    setProblem("");
+    try {
+      await saveFile(b2bDocumentUrl(enquiry.id, kind), received[kind]?.filename || kind);
+    } catch (err) {
+      setProblem(`${label}: ${(err as Error)?.message || "could not be downloaded."}`);
+    } finally {
+      setFetching("");
+    }
+  };
+
+  return (
+    <section className="be-quote">
+      <span className="be-quote-label">Documents</span>
+      <dl className="be-facts">
+        {rows.map(({ kind, label, adminOnly }) => (
+          <div className="be-fact" key={kind}>
+            <dt className="be-fact-label">{label}</dt>
+            <dd className="be-fact-value">
+              {!received[kind] ? (
+                <span className="be-quiet">Not received</span>
+              ) : adminOnly && !isAdmin ? (
+                <span className="be-quiet">Received. Only an administrator can open it.</span>
+              ) : (
+                <button
+                  type="button"
+                  className="db-btn"
+                  disabled={fetching !== ""}
+                  onClick={() => void download(kind, label)}
+                  aria-label={`Download ${label}`}
+                >
+                  <Download size={14} />
+                  {fetching === kind ? "Downloading…" : "Download"}
+                </button>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {problem && (
+        <p className="sh-form-error" role="alert">
+          <AlertTriangle size={14} />
+          {problem}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function EnquiryDialog({
@@ -1028,6 +1109,7 @@ function EnquiryDialog({
   onFormChange,
   onStatus,
   ownOnly,
+  isAdmin,
   assignees,
   onReassign,
   onSaveNotes,
@@ -1132,6 +1214,10 @@ function EnquiryDialog({
                   </div>
                 ))}
               </dl>
+
+              {enquiry.source === "whatsapp" && enquiry.documents && (
+                <EnquiryDocuments enquiry={enquiry} isAdmin={isAdmin} />
+              )}
 
               {assignees && (
                 <div className="sh-field">

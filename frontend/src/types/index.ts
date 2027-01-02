@@ -1130,7 +1130,7 @@ export interface B2BEnquiryRecord {
   status: "new" | "reviewing" | "converted" | "closed" | string;
 
   /** Who raised it. */
-  party_type: "agent" | "association" | "client" | string;
+  party_type: "agent" | "association" | "client" | "unspecified" | string;
   company_name?: string;
   contact_name: string;
   phone?: string;
@@ -1154,6 +1154,10 @@ export interface B2BEnquiryRecord {
   skills?: string[];
   needed_by?: string;
   notes?: string;
+
+  /** The files the WhatsApp bot collected, by kind: `company_certificate`,
+   *  `aadhaar_front`, `aadhaar_back`, `id_proof`. Absent on older records. */
+  documents?: Record<string, { filename?: string; mime_type?: string; size?: number; received_at?: string }>;
 
   /** The Sourcing Hub record this sender was matched to, when they are already
    *  on file. Advisory — a display label, never an account link. */

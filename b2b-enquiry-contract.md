@@ -70,7 +70,7 @@ one protects.
   "contact_name": "Ravi Kumar",
 
   // Everything below is optional. Send what the conversation produced.
-  "party_type": "agent",              // agent | association | client
+  "party_type": "agent",              // agent | association | client | unspecified
   "company_name": "Ravi Manpower Services",
   "phone": "+91 98765 43210",
   "phone_e164": "+919876543210",
@@ -114,6 +114,40 @@ one protects.
 
 `enquiry_id` is short enough to read down a phone line. Quote it back to the
 agent — it is the reference the agency will use.
+
+---
+
+## The files that go with it
+
+The bot collects one company certificate and the sender's Aadhaar. File the
+enquiry first, then send each file in a call of its own:
+
+```
+POST {CRM_API_URL}/b2b-enquiries/{enquiry_id}/documents/{kind}
+X-Service-Key: {WHATSAPP_SERVICE_KEY}
+Content-Type: multipart/form-data      (one part, named "file")
+```
+
+`kind` is `company_certificate`, `aadhaar_front`, `aadhaar_back` or `id_proof`.
+PDF, JPEG, PNG, HEIC, WebP and TIFF are accepted, up to 20 MB.
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Stored, or already there. Repeating a call is safe. |
+| `401` | Missing or wrong `X-Service-Key`. |
+| `404` | `enquiry_not_found`: staff deleted it. Do not file it again. Any other 404 means this CRM does not know the kind or the endpoint. |
+| `422` | Empty, too large, or a type that is not accepted. Sending it again will not help. |
+
+One file is kept per kind and a different file replaces it. The CRM names the
+files itself, because an Aadhaar downloaded from UIDAI has its enrolment number
+in the name. Everybody who can open the enquiry can download the certificate;
+the three identity kinds are for administrators only.
+
+## One enquiry per person from the bot
+
+The bot asks no requirement, so a person has one enquiry: the key it sends is
+`whatsapp/b2b/{wa_user_id}`. If it starts to collect requirements, the key has
+to change to the per-enquiry one described next.
 
 ---
 
@@ -168,6 +202,7 @@ are hiring for.
 | `GET` | `/b2b-enquiries?status=` | List, newest first, with per-state counts. |
 | `POST` | `/b2b-enquiries/manual` | Log one that came in by phone or email. |
 | `GET` | `/b2b-enquiries/{id}` | One enquiry. |
+| `GET` | `/b2b-enquiries/{id}/documents/{kind}/file` | Download one file. |
 | `PATCH` | `/b2b-enquiries/{id}` | Partial edit, or move it along. |
 | `POST` | `/b2b-enquiries/{id}/convert` | Raise the job order and stamp the enquiry. |
 | `DELETE` | `/b2b-enquiries/{id}` | Remove a duplicate or a wrong number. |

@@ -65,7 +65,10 @@ ASSIGNABLE_STATUSES = ("new", "reviewing", "closed")
 
 #: What kind of party raised it. The same vocabulary the Sourcing Hub uses, so
 #: an enquiry and the record of the person who sent it agree on the word.
-PARTY_TYPES = ("agent", "association", "client")
+#:
+#: `unspecified` is an enquiry from the bot, which no longer asks. Calling those
+#: clients would be a guess that looks like an answer.
+PARTY_TYPES = ("agent", "association", "client", "unspecified")
 
 #: Where the enquiry came in from.
 SOURCES = ("whatsapp", "manual", "website")
@@ -204,6 +207,9 @@ def build_document(
         "skills": [str(s).strip() for s in skills if str(s).strip()],
         "needed_by": _clean(payload.get("needed_by")) or "",
         "notes": _clean(payload.get("notes")) or "",
+        # The files the bot collected, by kind (`services/enquiry_documents`).
+        # They follow in calls of their own once this row exists.
+        "documents": {},
         # ---- provenance ---- #
         "idempotency_key": _clean(payload.get("idempotency_key")) or None,
         "wa_user_id": _clean(payload.get("wa_user_id")) or "",
@@ -399,6 +405,14 @@ def list_enquiries(
 
 def get_enquiry(enquiry_id: str, staff_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     return collection().find_one({"id": enquiry_id, **_owned_by(staff_id)}, {"_id": 0})
+
+
+def attach_document(enquiry_id: str, kind: str, block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Point an enquiry at a stored file. None when the enquiry has gone."""
+    result = collection().update_one(
+        {"id": enquiry_id}, {"$set": {f"documents.{kind}": block, "updated_at": utcnow()}}
+    )
+    return get_enquiry(enquiry_id) if result.matched_count else None
 
 
 def update_enquiry(

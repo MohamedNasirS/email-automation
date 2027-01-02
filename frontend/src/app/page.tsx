@@ -1629,7 +1629,7 @@ export default function Home() {
 
                 {currentTab === "sourcing" && <SourcingHub onActivity={announceActivity} />}
 
-                {currentTab === "b2b-enquiries" && <B2BEnquiries onActivity={announceActivity} canReassign={user.role !== "staff"} />}
+                {currentTab === "b2b-enquiries" && <B2BEnquiries onActivity={announceActivity} canReassign={user.role !== "staff"} isAdmin={user.role === "admin"} />}
 
                 {currentTab === "general-queries" && (
                   <GeneralQueries canDelete={user.role === "admin"} onActivity={announceActivity} />
