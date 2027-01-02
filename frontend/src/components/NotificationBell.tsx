@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Check, FileText, Handshake, Inbox, MessageCircleQuestionMark, PhoneCall, ShieldAlert, UserCheck, UserPlus } from "lucide-react";
+import { Bell, Check, FileText, Handshake, Inbox, MailWarning, MessageCircleQuestionMark, PhoneCall, ShieldAlert, UserCheck, UserPlus } from "lucide-react";
 
 import { timeAgo } from "@/lib/format";
 import { fetchNotifications, markNotificationsRead, type NotificationRecord } from "@/lib/api";
@@ -34,6 +34,7 @@ interface NotificationBellProps {
 const PAGE_FOR: Record<string, NavId> = {
   general_query_assigned: "general-queries",
   employer_request_assigned: "b2b-enquiries",
+  mailbox_problem: "configuration",
 };
 
 /** How often to re-read the feed when nothing has pushed. */
@@ -47,6 +48,7 @@ function iconFor(type: string) {
   if (type === "candidate_reapplied") return UserCheck;
   if (type === "general_query_assigned") return MessageCircleQuestionMark;
   if (type === "employer_request_assigned") return Handshake;
+  if (type === "mailbox_problem") return MailWarning;
   return UserPlus;
 }
 

@@ -128,6 +128,11 @@ def candidate_ingested_event(candidate: dict, staff_name: str | None = None) -> 
     }
 
 
+def mailbox_event() -> dict:
+    """A mailbox started or stopped working; the Configuration page reads the list again."""
+    return {"type": "mailbox", "channel": "admin", "target_role": ADMIN_ROLE}
+
+
 def sla_alert_event(alerts: list, threshold_hours: float) -> dict:
     count = len(alerts)
     if count == 1:

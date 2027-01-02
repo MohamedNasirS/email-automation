@@ -138,6 +138,7 @@ interface CandidateExtractionState {
 // Loaded when the Inbox is opened: it is three panes and a dialog that most
 // sessions never visit, and none of it can render on the server.
 const InboxScreen = dynamic(() => import("@/screens/InboxScreen"), { ssr: false });
+const ConfigurationScreen = dynamic(() => import("@/screens/ConfigurationScreen"), { ssr: false });
 
 const BACKGROUND_REFRESH_MS = 45000;
 
@@ -1396,7 +1397,7 @@ export default function Home() {
   // controls.
   const ownsItsHeader =
     !screen &&
-    ["overview", "candidates", "assigned-candidates", "candidate-entry", "attendance", "payroll", "staff", "users", "data-management", "mapping-candidates", "call-tracking", "inbox"].includes(
+    ["overview", "candidates", "assigned-candidates", "candidate-entry", "attendance", "payroll", "staff", "users", "data-management", "mapping-candidates", "call-tracking", "inbox", "configuration"].includes(
       currentTab,
     );
 
@@ -1741,6 +1742,10 @@ export default function Home() {
                     onOpenCandidate={canReadCandidates ? handleOpenCandidateById : undefined}
                     onToast={showToast}
                   />
+                )}
+
+                {currentTab === "configuration" && user.role === "admin" && (
+                  <ConfigurationScreen onToast={showToast} />
                 )}
 
                 {currentTab === "settings" && (

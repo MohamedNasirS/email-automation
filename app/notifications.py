@@ -299,6 +299,18 @@ def notify_admins_unassigned(
     return _tell(admins, {"channel": "admin", "target_role": ADMIN_ROLE}, kind, title, message, repo)
 
 
+def notify_mailbox_problem(address: str, problem: str) -> int:
+    """Tell every administrator that CVs sent to `address` are not arriving.
+
+    Said once per outage (`app.mailboxes.Monitor`): nobody looks at the
+    Configuration page to find out why it has been a quiet week.
+    """
+    return notify_admins_unassigned(
+        store.MAILBOX_PROBLEM, "A mailbox has stopped working",
+        f"CVs sent to {address} are not coming in. {problem}",
+    )
+
+
 def _tell(user_ids: List[str], audience: dict, kind: str, title: str, message: str,
           repo: NotificationRepository | None) -> int:
     """One bell entry per person, and one on-screen alert for the audience."""

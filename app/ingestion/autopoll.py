@@ -83,6 +83,9 @@ async def run_forever() -> None:
     """The timer. Cancelled at shutdown; never lets one bad cycle end the loop."""
     interval = max(10, int(settings.mail_poll_interval_seconds))
     log.info("Automatic mail poller started: every %ds, all configured mailboxes", interval)
+    from app import mailboxes
+
+    await asyncio.to_thread(mailboxes.ask_all_again)
 
     delay = min(FIRST_TICK_DELAY_SECONDS, interval)
     while True:

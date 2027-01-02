@@ -42,6 +42,11 @@ def _client_key(provider: str, config: dict | None) -> tuple:
         field("imap_port", settings.imap_port),
         field("imap_username", settings.imap_username),
         field("imap_folder", settings.imap_folder),
+        field("smtp_server", settings.smtp_server),
+        field("smtp_port", settings.smtp_port),
+        source.get("read_from"),
+        source.get("uid_epoch") or "",
+        bool(source.get("checked_server")),
         # Hashed, not stored: this key ends up in a module-level dict, and a
         # mailbox password has no business sitting in one.
         hashlib.sha256(str(field("imap_password", settings.imap_password)).encode()).hexdigest(),
@@ -55,6 +60,10 @@ def get_email_client(config: dict | None = None) -> Any:
     Callers get a shared object, so anything stateful on a client has to be safe
     to keep — the fetched-message cache is bounded for exactly that reason.
     """
+    if config is None and (settings.email_provider or "smtp_imap").lower().strip() != "gmail":
+        from app import mailboxes
+
+        config = mailboxes.default_account()
     if config:
         provider = config.get("provider", "smtp_imap").lower().strip()
     else:
@@ -64,6 +73,10 @@ def get_email_client(config: dict | None = None) -> Any:
     with _clients_lock:
         client = _clients.get(key)
         if client is not None:
+            # The default client and the list's client for the same mailbox are
+            # one object; whoever asked first may not have brought the monitor.
+            if config and config.get("monitor") is not None and getattr(client, "monitor", None) is None:
+                client.monitor = config["monitor"]
             return client
 
         if provider == "gmail":
@@ -109,15 +122,31 @@ atexit.register(close_email_clients)
 
 
 def get_all_email_clients() -> List[Any]:
-    """Return a list of all configured email clients based on email_accounts."""
-    accounts = settings.email_accounts
-    if not accounts:
-        return [get_email_client()]
+    """A client for each mailbox that is read: the ones set up in the CRM and on the server."""
+    from app import mailboxes
 
-    clients = []
-    for account in accounts:
-        clients.append(get_email_client(config=account))
+    accounts = mailboxes.accounts()
+    clients = [get_email_client(config=account) for account in accounts]
+    _log_out_replaced(clients)
     return clients
+
+
+def _log_out_replaced(current: List[Any]) -> None:
+    """Log out of mailboxes an administrator has since changed or removed.
+
+    Only clients built from the list of mailboxes, which are the ones with a
+    monitor: the default client is not on that list and is left alone.
+    """
+    keep = {id(client) for client in current}
+    with _clients_lock:
+        stale = [key for key, client in _clients.items()
+                 if getattr(client, "monitor", None) is not None and id(client) not in keep]
+        replaced = [_clients.pop(key) for key in stale]
+    for client in replaced:
+        try:
+            client.close()  # anything still reading through it finishes, then logs out too
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Closing a replaced mail client failed: %s", exc)
 
 
 def get_client_for_address(address: str | None = None) -> Any:

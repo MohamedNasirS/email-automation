@@ -51,6 +51,8 @@ REIMBURSEMENT_REQUEST = "reimbursement_request"
 CALLBACK_DUE = "callback_due"
 #: The daily staff call report went out on WhatsApp (`app/call_report.py`).
 CALL_REPORT = "call_report"
+#: A mailbox CVs are sent to can no longer be read.
+MAILBOX_PROBLEM = "mailbox_problem"
 
 # A feed nobody has read in a month is noise, and this collection is written on
 # every single ingest. Expiring is a TTL index rather than a cleanup job so it

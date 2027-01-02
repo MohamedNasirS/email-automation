@@ -138,6 +138,12 @@ export interface WorkChangedEvent {
   id: string;
 }
 
+/** A mailbox stopped or started working. Carries nothing else: the list is read again. */
+export interface MailboxEvent {
+  type: "mailbox";
+  channel: "admin";
+}
+
 export type RealtimeEvent =
   | CandidateAssignedEvent
   | WebsiteWorkEvent
@@ -146,6 +152,7 @@ export type RealtimeEvent =
   | SlaAlertEvent
   | ConnectedEvent
   | InboxEvent
+  | MailboxEvent
   | { type: "pong" };
 
 /**

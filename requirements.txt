@@ -51,6 +51,8 @@ segno>=1.6
 # named here because the inbox imports them directly.
 httpx>=0.27
 cryptography>=42
+# dnspython finds who runs a mailbox's mail from its address (app/email_client/providers.py).
+dnspython>=2.6
 
 # ---- Background jobs (extension seam) ----
 celery>=5.4

@@ -24,11 +24,25 @@ from typing import Callable, List, Optional
 from app.config import settings
 from app.core import message_ids
 from app.core.models import Attachment, EmailMessage
-from app.email_client import imap_folders
+from app.email_client import imap_folders, providers
 from app.extraction.file_type import ext_for_mime, is_document_mime
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
+
+
+class MailLoginRefused(imaplib.IMAP4.error):
+    """The server answered, and would not take this username and password."""
+
+
+class PasswordLoginOff(MailLoginRefused):
+    """The server takes no password sign-in at all (Microsoft's, for one)."""
+
+
+class FolderMissing(RuntimeError):
+    def __init__(self, folder: str):
+        self.folder = folder
+        super().__init__(f"The mailbox has no folder {folder!r}")
 
 
 class _BoundedBytesCache(OrderedDict):
@@ -277,6 +291,19 @@ class SMTPIMAPClient:
             self.smtp_use_tls = settings.smtp_use_tls
             self.smtp_use_ssl = settings.smtp_use_ssl
 
+        config = config or {}
+        #: No mail from before this day is read.
+        self.read_from = config.get("read_from")
+        #: Put in front of message numbers once the mailbox has moved to another
+        #: server, whose numbers start again (`app.mailboxes._uid_epoch`).
+        self._uid_epoch = str(config.get("uid_epoch") or "")
+        #: The servers were typed in by an administrator, so each connection
+        #: checks that they are public and prove their name.
+        self._checked_server = bool(config.get("checked_server"))
+        self._timeout = config.get("timeout")
+        #: Where each poll's outcome is written down (`app.mailboxes.Monitor`).
+        self.monitor = config.get("monitor")
+
         # In-memory cache for fetched messages during batch run to avoid re-fetching
         self._fetched_bytes_cache: dict[str, bytes] = _BoundedBytesCache()
 
@@ -319,7 +346,16 @@ class SMTPIMAPClient:
                 f"Message {message_id!r} belongs to {owner!r}, not to "
                 f"{self.account_id!r}; refusing to act on a UID of that number here."
             )
-        return message_ids.local_id_of(message_id)
+        return self._bare(message_id)
+
+    def _qualified(self, uid: str) -> str:
+        """This message's id everywhere outside this client."""
+        local = f"{self._uid_epoch}.{uid}" if self._uid_epoch else uid
+        return message_ids.qualify(self.account_id, local)
+
+    @staticmethod
+    def _bare(message_id: str) -> str:
+        return message_ids.local_id_of(message_id).rpartition(".")[2]
 
     def _uid_hint(self, message_id: str) -> str:
         """The UID for the label operations, which try every account on purpose.
@@ -338,19 +374,40 @@ class SMTPIMAPClient:
         owner = message_ids.account_of(message_id)
         if owner and owner != self.account_id:
             return ""
-        return message_ids.local_id_of(message_id)
+        epoch = message_ids.local_id_of(message_id).rpartition(".")[0]
+        # Filed while the mailbox was on another server: that number means
+        # some other message here.
+        return self._bare(message_id) if epoch == self._uid_epoch else ""
 
     def _connect_imap(self) -> imaplib.IMAP4:
         # A socket timeout, because the default is none: a keepalive NOOP on a
         # connection the server has silently dropped would otherwise block the
         # upkeep thread — and the pool lock it holds — forever.
-        timeout = float(settings.imap_socket_timeout_seconds)
-        if self.imap_use_ssl:
+        timeout = float(self._timeout or settings.imap_socket_timeout_seconds)
+        if self._checked_server:
+            # The context is named because imaplib's own default checks no
+            # certificate, and would hand the password to whoever answered.
+            client = providers.connect(self.imap_server, lambda address: imaplib.IMAP4_SSL(
+                address, self.imap_port, ssl_context=providers.tls_for(self.imap_server), timeout=timeout))
+        elif self.imap_use_ssl:
             client = imaplib.IMAP4_SSL(self.imap_server, self.imap_port, timeout=timeout)
         else:
             client = imaplib.IMAP4(self.imap_server, self.imap_port, timeout=timeout)
         if self.imap_username and self.imap_password:
-            client.login(self.imap_username, self.imap_password)
+            try:
+                if "LOGINDISABLED" in tuple(getattr(client, "capabilities", None) or ()):
+                    raise PasswordLoginOff(f"{self.imap_server} takes no password sign-in")
+                client.login(self.imap_username, self.imap_password)
+            except imaplib.IMAP4.abort:
+                raise  # the connection dropped; not an answer about the password
+            except imaplib.IMAP4.error as exc:
+                _ImapPool._close(client)
+                if isinstance(exc, PasswordLoginOff):
+                    raise
+                raise MailLoginRefused(str(exc)) from exc
+            except UnicodeError:
+                _ImapPool._close(client)
+                raise
         log.info("IMAP session opened for %s", self.imap_username)
         return client
 
@@ -456,76 +513,104 @@ class SMTPIMAPClient:
                 self._imap_index = index
             return index
 
+    # ---- checking --------------------------------------------------------- #
+    def check_inbox(self) -> None:
+        """Sign in and open the folder that is polled; raises when either fails."""
+        with self._imap() as mail:
+            if not imap_folders.select(mail, self.imap_folder, readonly=True):
+                raise FolderMissing(self.imap_folder)
+
+    def check_outbox(self) -> None:
+        """Sign in to send; raises when it fails."""
+        with self._smtp_lock:
+            self._smtp_connection()
+
     # ---- searching -------------------------------------------------------- #
     def search_message_ids(self, query: str | None = None, max_results: int | None = None) -> List[str]:
         if not self.imap_server or not self.imap_username:
             log.warning("IMAP server or username not configured.")
             return []
+        # A mailbox that keeps failing is asked less and less often, and one
+        # that has been removed never again.
+        if self.monitor is not None and not self.monitor.due():
+            return []
 
         try:
-            with self._imap() as mail:
-                mail.select(self.imap_folder)
-                # UNSEEN: unread mail is the queue, and a message somebody has
-                # opened is one a human has already dealt with. This is the
-                # desk's rule and it is deliberate.
-                #
-                # Know the trade it makes. A résumé that is read before the
-                # poller reaches it — somebody checking the inbox on their
-                # phone — is skipped from then on, silently, because from here
-                # it simply is not in the answer. `ALL` was tried instead and
-                # is worse in practice: it re-offers the entire inbox, so the
-                # poll spends its batch on old mail that has already been dealt
-                # with by hand. Nothing else in the pipeline depends on which
-                # of the two is chosen; it is one line, here.
-                #
-                # The `query` argument is accepted for signature parity with the
-                # Gmail client and deliberately unused: Gmail's search syntax
-                # means nothing to IMAP, and the label exclusions it carries are
-                # already expressed by the message not being in this folder.
-                # ...but not the whole history. `SINCE` is evaluated by the
-                # server, so mail older than the window is never listed, never
-                # fetched and never paid for. Without it the first poll after
-                # the UNSEEN change set about OCR'ing years of old inbox mail
-                # oldest-first, with today's applicants queued behind it.
-                criteria = ["UNSEEN"]
-                days = int(getattr(settings, "mail_lookback_days", 0) or 0)
-                if days > 0:
-                    since = datetime.now(timezone.utc) - timedelta(days=days)
-                    # IMAP wants `01-Aug-2026`, in English, always.
-                    criteria += ["SINCE", since.strftime("%d-%b-%Y")]
-
-                status, data = mail.uid("search", None, *criteria)
-                if status != "OK" or not data or not data[0]:
-                    return []
-
-                # Newest first, as it always was. Oldest-first was tried and is
-                # wrong here: it is fair to a backlog but it puts today's
-                # applicant behind every stale message in the window, so a poll
-                # spends its batch on old mail while a CV that arrived a minute
-                # ago waits for the next one. The candidate who just applied is
-                # the one somebody is waiting to hear about.
-                #
-                # Nothing is lost to the ordering. What does not fit in a batch
-                # stays in the folder and is listed again next poll; the older
-                # end of the window drains behind the new mail rather than in
-                # front of it.
-                raw_uids = data[0].split()
-                # Qualified with this account. They really are "just numbers"
-                # on the wire, and that was the problem: the caller pools ids
-                # from every mailbox into one list and hands them to a ledger
-                # that assumed they were unique. They are unique per account,
-                # so the account travels with them from here on.
-                uids = [
-                    message_ids.qualify(self.account_id, u.decode("utf-8"))
-                    for u in reversed(raw_uids)
-                ]
-                # No cap unless one is asked for. These are just numbers; the
-                # caller is what decides how many to *work*, after it has
-                # dropped the ones it has already judged.
-                return uids[:max_results] if max_results else uids
-        except Exception as exc:
-            log.error("IMAP search_message_ids failed: %s", exc)
+            found = self._search(max_results)
+        except Exception as exc:  # noqa: BLE001 - one mailbox failing is not the poll failing
+            log.error("IMAP search_message_ids failed for %s: %s", self.account_id, exc)
+            if self.monitor is not None:
+                self.monitor.report(exc)
             return []
+        if self.monitor is not None:
+            self.monitor.report(None)
+        return found
+
+    def _search(self, max_results: int | None) -> List[str]:
+        with self._imap() as mail:
+            opened = mail.select(self.imap_folder)
+            if isinstance(opened, tuple) and opened and opened[0] == "NO":
+                raise FolderMissing(self.imap_folder)
+            # UNSEEN: unread mail is the queue, and a message somebody has
+            # opened is one a human has already dealt with. This is the
+            # desk's rule and it is deliberate.
+            #
+            # Know the trade it makes. A résumé that is read before the
+            # poller reaches it — somebody checking the inbox on their
+            # phone — is skipped from then on, silently, because from here
+            # it simply is not in the answer. `ALL` was tried instead and
+            # is worse in practice: it re-offers the entire inbox, so the
+            # poll spends its batch on old mail that has already been dealt
+            # with by hand. Nothing else in the pipeline depends on which
+            # of the two is chosen; it is one line, here.
+            #
+            # The `query` argument is accepted for signature parity with the
+            # Gmail client and deliberately unused: Gmail's search syntax
+            # means nothing to IMAP, and the label exclusions it carries are
+            # already expressed by the message not being in this folder.
+            # ...but not the whole history. `SINCE` is evaluated by the
+            # server, so mail older than the window is never listed, never
+            # fetched and never paid for. Without it the first poll after
+            # the UNSEEN change set about OCR'ing years of old inbox mail
+            # oldest-first, with today's applicants queued behind it.
+            criteria = ["UNSEEN"]
+            days = int(getattr(settings, "mail_lookback_days", 0) or 0)
+            since = (datetime.now(timezone.utc) - timedelta(days=days)).date() if days > 0 else None
+            if self.read_from and (since is None or self.read_from > since):
+                since = self.read_from
+            if since:
+                # IMAP wants `01-Aug-2026`, in English, always.
+                criteria += ["SINCE", since.strftime("%d-%b-%Y")]
+
+            status, data = mail.uid("search", None, *criteria)
+            if status != "OK" or not data or not data[0]:
+                return []
+
+            # Newest first, as it always was. Oldest-first was tried and is
+            # wrong here: it is fair to a backlog but it puts today's
+            # applicant behind every stale message in the window, so a poll
+            # spends its batch on old mail while a CV that arrived a minute
+            # ago waits for the next one. The candidate who just applied is
+            # the one somebody is waiting to hear about.
+            #
+            # Nothing is lost to the ordering. What does not fit in a batch
+            # stays in the folder and is listed again next poll; the older
+            # end of the window drains behind the new mail rather than in
+            # front of it.
+            raw_uids = data[0].split()
+            # Qualified with this account. They really are "just numbers"
+            # on the wire, and that was the problem: the caller pools ids
+            # from every mailbox into one list and hands them to a ledger
+            # that assumed they were unique. They are unique per account,
+            # so the account travels with them from here on.
+            uids = [
+                self._qualified(u.decode("utf-8"))
+                for u in reversed(raw_uids)
+            ]
+            # No cap unless one is asked for. These are just numbers; the
+            # caller is what decides how many to *work*, after it has
+            # dropped the ones it has already judged.
+            return uids[:max_results] if max_results else uids
 
     # ---- fetching --------------------------------------------------------- #
     def get_message(self, message_id: str) -> EmailMessage:
@@ -706,12 +791,19 @@ class SMTPIMAPClient:
                 return server
             self._drop_smtp()
 
-        if self.smtp_use_ssl:
+        tls = providers.tls_for(self.smtp_server) if self._checked_server else None
+        if tls is not None:
+            server = providers.connect(self.smtp_server, lambda address: (
+                smtplib.SMTP_SSL(address, self.smtp_port, timeout=15, context=tls) if self.smtp_use_ssl
+                else smtplib.SMTP(address, self.smtp_port, timeout=15)))
+        elif self.smtp_use_ssl:
             server = smtplib.SMTP_SSL(self.smtp_server, self.smtp_port, timeout=15)
         else:
             server = smtplib.SMTP(self.smtp_server, self.smtp_port, timeout=15)
         try:
-            if not self.smtp_use_ssl and self.smtp_use_tls:
+            if tls is not None and not self.smtp_use_ssl:
+                server.starttls(context=tls)  # never in the clear
+            elif not self.smtp_use_ssl and self.smtp_use_tls:
                 server.starttls()
             if self.smtp_username and self.smtp_password:
                 server.login(self.smtp_username, self.smtp_password)
@@ -968,7 +1060,7 @@ class SMTPIMAPClient:
         # object a poll produces and its id has to mean the same thing — this
         # UID is one from whatever folder the message was found in, so it is
         # doubly meaningless without the account attached.
-        qualified = message_ids.qualify(self.account_id, uid)
+        qualified = self._qualified(uid)
         self._fetched_bytes_cache[qualified] = raw
         try:
             return self.get_message(qualified)

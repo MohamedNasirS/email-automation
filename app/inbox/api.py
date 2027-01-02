@@ -4,6 +4,7 @@
 
     GET    /whatsapp/inbox-lines             the numbers the bot passes on      (service key)
     POST   /whatsapp/inbox-events            the bot's copy of their webhooks   (service key)
+    GET    /whatsapp/bot-lines               what each number does for the bot  (service key)
 
     GET    /api/inbox/config                 what this deployment can do
     GET    /api/inbox/unread                 how many chats are waiting on this account
@@ -13,6 +14,8 @@
     PATCH  /api/inbox/numbers/{id}           label, owner, who else may use it         (admin)
     DELETE /api/inbox/numbers/{id}           stop using a number; `purge` its chats    (admin)
     POST   /api/inbox/numbers/{id}/sync      ask a phone for its contacts and chats    (admin)
+    GET    /api/inbox/lines                  what each number does for the bot         (admin)
+    PUT    /api/inbox/lines                  change it                                 (admin)
 
     GET    /api/inbox/chats                  chat list, newest first
     GET    /api/inbox/chats/{id}             one chat
@@ -45,7 +48,7 @@ from pydantic import BaseModel, Field
 
 from app.api.routes import require_admin, require_page, require_service_key, users
 from app.config import settings
-from app.inbox import events, graph, outbound, people, store
+from app.inbox import events, graph, lines, outbound, people, store
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -166,6 +169,26 @@ def inbox_lines(_service: None = Depends(require_service_key)) -> dict:
         "phone_number_ids": sorted(str(row["_id"]) for row in rows),
         "waba_ids": sorted({str(row["waba_id"]) for row in rows if row.get("waba_id")}),
     }
+
+
+@relay.get("/whatsapp/bot-lines")
+def bot_lines(
+    candidates: str = Query(default="", max_length=4000),
+    attendance: str = Query(default="", max_length=40),
+    agents: str = Query(default="", max_length=40),
+    alerts: str = Query(default="", max_length=40),
+    redirect: str = Query(default="", max_length=1000),
+    agent_templates: str = Query(default="", max_length=2000),
+    alert_templates: str = Query(default="", max_length=4000),
+    _service: None = Depends(require_service_key),
+) -> dict:
+    """What an administrator chose for each number; the bot says what its own settings are as it asks."""
+    lines.note_bot(
+        candidates=candidates, attendance=attendance, agents=agents, alerts=alerts, redirect=redirect,
+        agent_templates=agent_templates, alert_templates=alert_templates,
+    )
+    lines.give_back_waiting()
+    return lines.for_bot()
 
 
 @relay.post("/whatsapp/inbox-events")
@@ -691,6 +714,29 @@ def update_number(number_id: str, payload: NumberAccess, user: dict = Depends(re
     return store.public_number(fresh, manage=True)
 
 
+class LineChoices(BaseModel):
+    """Only what is sent is changed."""
+
+    #: Whether the bot answers candidates, by number.
+    candidates: dict[str, bool] = Field(default_factory=dict, max_length=100)
+    #: The number for "attendance", "agents" or "alerts"; null for the bot's own setting.
+    jobs: dict[str, Optional[str]] = Field(default_factory=dict, max_length=3)
+
+
+@router.get("/lines")
+def get_lines(_user: dict = Depends(require_admin)) -> dict:
+    return lines.overview()
+
+
+@router.put("/lines")
+def set_lines(payload: LineChoices, user: dict = Depends(require_admin)) -> dict:
+    try:
+        lines.save(payload.candidates, payload.jobs, by=user["id"])
+    except lines.ChoiceError as err:
+        raise HTTPException(status_code=409, detail=str(err)) from err
+    return lines.overview()
+
+
 @router.delete("/numbers/{number_id}")
 def remove_number(
     number_id: str,
@@ -699,6 +745,7 @@ def remove_number(
 ) -> dict:
     """Stop receiving and sending on a number. `purge` also deletes what it holds."""
     number = _number_or_404(number_id, user)
+    lines.forget_number(number["_id"])
     _stop_webhooks(number)
     removed = {"chats": 0, "messages": 0}
     if purge:

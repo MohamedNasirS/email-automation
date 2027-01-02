@@ -46,7 +46,7 @@ const SECTIONS: { label: string; ids: NavId[] }[] = [
   // badge means the same thing as Callbacks': somebody is.
   { label: "Messages", ids: ["inbox", "general-queries"] },
   { label: "Team & operations", ids: ["staff", "attendance", "payroll", "call-tracking"] },
-  { label: "Quick access", ids: ["data-management", "users", "settings"] },
+  { label: "Quick access", ids: ["data-management", "users", "configuration", "settings"] },
 ];
 
 export default function Sidebar({ activeId, collapsed, mobileOpen, user, alerts, onNavigate, onToggleCollapse, onCloseMobile }: SidebarProps) {

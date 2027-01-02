@@ -183,6 +183,40 @@ export function listInboxNumbers(): Promise<{ items: InboxNumber[] }> {
   return request<{ items: InboxNumber[] }>(`${BASE}/numbers`, { cache: "no-store" });
 }
 
+/** The jobs one number does at a time. Candidates are answered on many. */
+export type LineJob = "attendance" | "agents" | "alerts";
+
+/** What each number does for the WhatsApp bot. Administrators only. */
+export interface InboxLines {
+  /** False while the bot is older than the Configuration page and does not follow it. */
+  bot_follows: boolean;
+  /** How many numbers the bot works on that are not connected to the CRM. */
+  bot_only: number;
+  numbers: {
+    id: string;
+    /** Whether the bot answers candidates on it now. */
+    candidates: boolean;
+    /** False when that is the bot's own setting, and nobody chose it here. */
+    candidates_chosen: boolean;
+    /** The bot only tells people here to write to another number. */
+    redirects: boolean;
+  }[];
+  /** For each job: the number chosen here, and the one the bot uses when none is. */
+  jobs: Record<LineJob, { chosen: string | null; bot: string | null }>;
+}
+
+export function getInboxLines(): Promise<InboxLines> {
+  return request<InboxLines>(`${BASE}/lines`, { cache: "no-store" });
+}
+
+/** Only what is sent is changed. A job given null goes back to the bot's own setting. */
+export function saveInboxLines(choices: {
+  candidates?: Record<string, boolean>;
+  jobs?: Partial<Record<LineJob, string | null>>;
+}): Promise<InboxLines> {
+  return request<InboxLines>(`${BASE}/lines`, json("PUT", choices));
+}
+
 export interface InboxNumberAccess {
   label?: string;
   owner_user_id?: string | null;

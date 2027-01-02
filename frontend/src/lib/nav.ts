@@ -30,6 +30,7 @@ import {
   PhoneCall,
   Settings as SettingsIcon,
   ShieldCheck,
+  SlidersHorizontal,
   UserCheck,
   UserCog,
   Users,
@@ -54,6 +55,7 @@ export const NAV_IDS = [
   "data-management",
   "users",
   "call-tracking",
+  "configuration",
   "settings",
 ] as const;
 
@@ -188,6 +190,9 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Support",
     items: [
+      // The WhatsApp numbers, what the bot does on each, and the CV mailboxes.
+      // It holds passwords, so it is the Super Admin's alone (`ADMIN_ONLY_PAGES`).
+      { id: "configuration", label: "Configuration", icon: SlidersHorizontal, roles: ["admin"] },
       { id: "settings", label: "Settings", icon: SettingsIcon, roles: ["admin", "manager", "finance_manager", "staff"] },
     ],
   },
@@ -311,6 +316,11 @@ export const NAV_META: Record<NavId, { eyebrow: string; title: string; subtitle:
     eyebrow: "Administration",
     title: "User Management",
     subtitle: "Accounts, roles, and which pages each person can reach.",
+  },
+  configuration: {
+    eyebrow: "Administration",
+    title: "Configuration",
+    subtitle: "WhatsApp numbers, what the bot does on each, and the mailboxes CVs come in through.",
   },
   settings: {
     eyebrow: "Support",

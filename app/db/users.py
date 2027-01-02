@@ -62,6 +62,7 @@ PAGES = (
     "data-management",
     "users",
     "call-tracking",
+    "configuration",
     "settings",
 )
 
@@ -69,7 +70,8 @@ PAGES = (
 #: Tracking shows every recruiter's calls, numbers and recordings side by side,
 #: which is the administrator's view of the team and nobody else's; its API
 #: answers only `require_admin`, so a grant here would open an empty page.
-ADMIN_ONLY_PAGES = frozenset({"call-tracking"})
+#: Configuration likewise: it connects numbers and holds mailbox passwords.
+ADMIN_ONLY_PAGES = frozenset({"call-tracking", "configuration"})
 
 #: Actions that can be granted independently of page visibility.  Keeping
 #: these separate is important: seeing the staff directory is read access;

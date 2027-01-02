@@ -1323,7 +1323,9 @@ def ingest_rules(_user: dict = Depends(require_admin)) -> dict:
     serialisation would put them on a web page the first time someone adds a
     field. Credentials are reported only as "is this configured", never by value.
     """
-    email_accounts = _public_email_accounts(settings.email_accounts)
+    from app import mailboxes
+
+    email_accounts = _public_email_accounts(mailboxes.accounts())
     primary_account = email_accounts[0]["address"] if email_accounts else ""
     return {
         "provider": settings.email_provider,
@@ -6674,6 +6676,7 @@ from app.call_report import router as call_report_router
 from app.general_queries import router as general_queries_router
 from app.website.api import router as website_router
 from app.inbox.api import hooks as inbox_hooks, relay as inbox_relay, router as inbox_router
+from app.mailboxes_api import router as mailboxes_router
 
 app.include_router(attendance_router)
 # Candidate matching lives under /job-orders/{id}/matching/... and needs the
@@ -6699,6 +6702,8 @@ app.include_router(website_router)
 # The questions among them, each assigned to one staff member.
 app.include_router(general_queries_router)
 # The shared WhatsApp inbox, and the webhook Meta delivers its messages to.
+# The mailboxes CVs are sent to, connected on the Configuration page.
+app.include_router(mailboxes_router)
 app.include_router(inbox_hooks)
 app.include_router(inbox_relay)
 app.include_router(inbox_router)
