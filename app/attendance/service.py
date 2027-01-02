@@ -93,6 +93,17 @@ class AttendanceService:
         email = getattr(self.repository, "employee_email", lambda *_args: None)(employee_id)
         return standard_shift(email, day)
 
+    def work_timing(self, employee_id: str, day: date) -> Shift:
+        """The employee's normal hours on this day, leaving out a one-day duty plan.
+
+        A plan for a single Sunday is not their work timing: showing its hours
+        in the account form made a saved timing look changed for that day.
+        """
+        assignment = self.repository.recurring_shift_for_day(employee_id, day)
+        if assignment:
+            return Shift.model_validate(assignment["shift"])
+        return standard_shift(self.repository.employee_email(employee_id), day)
+
     def punch(self, employee_id: str, request: PunchRequest, *, allow_recorded_time: bool = False) -> tuple[dict, bool]:
         delivered = self.repository.event_by_idempotency_key(request.idempotency_key)
         if delivered:

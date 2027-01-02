@@ -1074,7 +1074,7 @@ def employee_work_timing(employee_id: str, admin: dict = Depends(require_attenda
     employee_id = _employee_id(admin, employee_id)
     attendance = service()
     today = local_day(datetime.now(timezone.utc), attendance.policy.timezone_name)
-    current = attendance._shift(employee_id, today)
+    current = attendance.work_timing(employee_id, today)
     return {
         "employee_id": employee_id,
         "current": current.model_dump(mode="json"),

@@ -377,15 +377,18 @@ class AttendanceRepository:
         planned = self.duty_plan_for_day(employee_id, day)
         if planned:
             return planned
-        row = self.shifts.find_one(
+        return self.recurring_shift_for_day(employee_id, day)
+
+    def recurring_shift_for_day(self, employee_id: str, day: date) -> dict | None:
+        """The rolling assignment in force on this day, whatever was rostered for it."""
+        return _public(self.shifts.find_one(
             {
                 "employee_id": employee_id,
                 "effective_from": {"$lte": day.isoformat()},
                 "kind": {"$ne": "planned_duty"},
             },
             sort=[("effective_from", DESCENDING), ("created_at", DESCENDING)],
-        )
-        return _public(row)
+        ))
 
     def employee_email(self, employee_id: str) -> str | None:
         row = self.users.find_one({"_id": employee_id}, {"email": 1})
