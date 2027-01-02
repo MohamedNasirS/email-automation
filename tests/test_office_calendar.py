@@ -57,3 +57,25 @@ def test_other_staff_keep_the_default_shift_and_assignments_still_win():
 def _ist(value) -> time:
     from zoneinfo import ZoneInfo
     return value.astimezone(ZoneInfo("Asia/Kolkata")).time().replace(tzinfo=None)
+
+
+def test_a_one_day_duty_plan_is_not_shown_as_the_work_timing():
+    """A saved timing looked changed back on any day rostered with its own hours."""
+    service = _service()
+    service.assign_shift(ShiftAssignmentRequest(
+        employee_id="emp", effective_from=date(2027, 1, 2),
+        shift=Shift(start=time(9, 30), end=time(18, 30)), reason="new hours"), "admin")
+    sunday = date(2027, 1, 3)
+    service.plan_duty(DutyPlanRequest(
+        employee_id="emp", attendance_date=sunday,
+        shift=Shift(start=time(10, 0), end=time(16, 0)), reason="Sunday duty"), "admin")
+
+    assert service.work_timing("emp", sunday).start == time(9, 30)
+    assert service.work_timing("emp", sunday).end == time(18, 30)
+    # The rostered day itself is still worked to the plan's hours.
+    assert _ist(service.day("emp", sunday)["shift_end"]) == time(16, 0)
+    # Before the change, and for people on the early shift, nothing is different.
+    assert service.work_timing("emp", date(2027, 1, 1)) == Shift()
+    from app.attendance.office_calendar import STANDARD_SHIFTS
+    early = next(iter(STANDARD_SHIFTS))
+    assert _service(early).work_timing("emp", sunday).start == time(9, 30)

@@ -368,11 +368,11 @@ export default function UserManagementScreen({
     }
   };
 
-  const save = async (user: ManagedUser, patch: Parameters<typeof updateUserAPI>[1]) => {
+  const save = async (user: ManagedUser, patch: Parameters<typeof updateUserAPI>[1], timingNote = "") => {
     try {
       const result = await updateUserAPI(user.id, patch);
       onUserUpdated?.(result.user);
-      say(`${result.user.email} updated`, "success");
+      say(`${result.user.email} updated${timingNote ? `. ${timingNote}` : ""}`, "success");
       setEditing(null);
       await load();
     } catch (err) {
@@ -598,7 +598,7 @@ export default function UserManagementScreen({
           isSelf={editing.id === currentUserId}
           isLastAdmin={editing.role === "admin" && activeAdmins <= 1}
           onCancel={() => setEditing(null)}
-          onSave={(patch) => save(editing, patch)}
+          onSave={(patch, timingNote) => save(editing, patch, timingNote)}
         />
       )}
     </div>
@@ -872,7 +872,7 @@ function EditUserModal({
   isLastAdmin: boolean;
   branches: string[];
   onCancel: () => void;
-  onSave: (patch: Parameters<typeof updateUserAPI>[1]) => Promise<void>;
+  onSave: (patch: Parameters<typeof updateUserAPI>[1], timingNote?: string) => Promise<void>;
 }) {
   const [crmAccess, setCrmAccess] = useState(user.crm_access !== false);
   const [name, setName] = useState(user.name);
@@ -893,6 +893,12 @@ function EditUserModal({
   };
   const dialogRef = useModalFocus<HTMLFormElement>(true, close);
 
+  // Payroll-only accounts have no attendance, so no work timing to edit.
+  const hasTiming = isEmployeeRole(user.role) && user.crm_access !== false;
+  const workTiming = useWorkTiming(user.id, hasTiming);
+  const savesTiming = hasTiming && crmAccess && workTiming.changed;
+  const timingInvalid = savesTiming && workTiming.invalid;
+
   const locked = isLastAdmin;
   const passwordInvalid =
     password.length > 0 && (password.length < 6 || password !== passwordConfirmation);
@@ -905,10 +911,13 @@ function EditUserModal({
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving || passwordInvalid || !email.trim()) return;
+    if (saving || passwordInvalid || timingInvalid || !email.trim()) return;
     setSaving(true);
     setSaveError("");
     try {
+      // Before the account itself: saving that closes this window, and a
+      // timing that failed to save has to be seen here, not lost with it.
+      const timingNote = savesTiming ? await workTiming.save() : undefined;
       await onSave({
         email: email.trim(),
         name,
@@ -920,7 +929,7 @@ function EditUserModal({
         action_grants: actionGrants,
         crm_access: crmAccess,
         ...(password ? { password } : {}),
-      });
+      }, timingNote);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save this account. Try again.");
     } finally {
@@ -1048,7 +1057,7 @@ function EditUserModal({
             />
           </div>
 
-          {isEmployeeRole(user.role) && crmAccess && user.crm_access !== false && <WorkTimingSection user={user} />}
+          {hasTiming && crmAccess && <WorkTimingSection form={workTiming} disabled={saving} />}
 
           {locked && (
             <div className="modal-hint">
@@ -1104,7 +1113,7 @@ function EditUserModal({
           <button
             type="submit"
             className="db-btn is-primary"
-            disabled={passwordInvalid || saving}
+            disabled={passwordInvalid || timingInvalid || saving}
           >
             {saving ? <Loader2 size={14} className="icon-spin" /> : <Check size={14} />}
             {saving ? "Saving…" : "Save"}
@@ -1292,107 +1301,154 @@ function todayIso(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 }
 
+function dayLabel(iso: string): string {
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+    .format(new Date(`${iso}T00:00:00Z`));
+}
+
+function hoursLabel(shift: { start: string; end: string }): string {
+  return `${clockLabel(shift.start)} – ${clockLabel(shift.end)}`;
+}
+
 /**
  * Custom work timing: the hours this employee works from a date onwards.
- * Saved on its own, apart from the account form, because it is a dated change
- * to attendance — the history below is what payroll was calculated against.
+ *
+ * Held by the account form and saved by its one Save button. It used to have a
+ * button of its own, so a timing changed here and saved with the form's Save
+ * was dropped without a word, and the old hours were back the next time.
  */
-function WorkTimingSection({ user }: { user: ManagedUser }) {
+function useWorkTiming(userId: string, enabled: boolean) {
   const [timing, setTiming] = useState<WorkTiming | null>(null);
-  const [start, setStart] = useState("10:00");
-  const [end, setEnd] = useState("19:00");
-  const [breakMinutes, setBreakMinutes] = useState("60");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [breakMinutes, setBreakMinutes] = useState("");
   const [effectiveFrom, setEffectiveFrom] = useState(todayIso());
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const result = await fetchWorkTiming(user.id);
+      const result = await fetchWorkTiming(userId);
       setTiming(result);
       setStart(hhmm(result.current.start));
       setEnd(hhmm(result.current.end));
       setBreakMinutes(String(result.current.break_minutes));
+      setEffectiveFrom(todayIso());
+      setReason("");
+      setLoadError("");
     } catch (err) {
-      setMessage({ text: err instanceof Error ? err.message : "Could not load work timing", error: true });
+      setLoadError(err instanceof Error ? err.message : "Could not load work timing");
     }
-  }, [user.id]);
+  }, [userId]);
 
   useEffect(() => {
-    let live = true;
+    if (!enabled) return;
     void (async () => {
-      if (live) await load();
+      await load();
     })();
-    return () => {
-      live = false;
-    };
-  }, [load]);
+  }, [enabled, load]);
 
-  const invalid = !start || !end || start === end || !reason.trim() || !effectiveFrom;
+  const minutes = Number(breakMinutes);
+  const problem = !start || !end
+    ? "Choose a start and an end time."
+    : start === end
+      ? "Start and end time must differ."
+      : !breakMinutes.trim() || !Number.isInteger(minutes) || minutes < 0 || minutes > 480
+        ? "Break must be between 0 and 480 minutes."
+        : !effectiveFrom ? "Choose the date this starts from." : "";
+  // A date picked by hand is a change too: the same hours can be given from another day.
+  const changed = timing !== null && (
+    start !== hhmm(timing.current.start)
+    || end !== hhmm(timing.current.end)
+    || breakMinutes.trim() !== String(timing.current.break_minutes)
+    || effectiveFrom !== todayIso()
+  );
 
-  const save = async () => {
-    if (invalid || busy) return;
-    setBusy(true);
-    setMessage(null);
+  /** Saves the timing and says what was saved. */
+  const save = async (): Promise<string> => {
     try {
       await assignWorkTiming({
-        employee_id: user.id,
+        employee_id: userId,
         effective_from: effectiveFrom,
-        shift: { start: `${start}:00`, end: `${end}:00`, break_minutes: Number(breakMinutes) || 0 },
-        reason: reason.trim(),
+        shift: { start: `${start}:00`, end: `${end}:00`, break_minutes: minutes },
+        reason: reason.trim() || "Changed in Edit account",
       });
-      setReason("");
-      setMessage({ text: `Work timing saved from ${effectiveFrom}.`, error: false });
-      await load();
     } catch (err) {
-      setMessage({ text: err instanceof Error ? err.message : "Could not save work timing", error: true });
-    } finally {
-      setBusy(false);
+      throw new Error(`Nothing was saved. Work timing: ${err instanceof Error ? err.message : err}`);
     }
+    const note = `Work timing ${hoursLabel({ start, end })} from ${dayLabel(effectiveFrom)}.`;
+    // If the account then fails to save, trying again must not save this twice.
+    await load();
+    return note;
   };
+
+  return {
+    timing, loadError, changed, invalid: Boolean(problem), problem, save,
+    start, setStart, end, setEnd, breakMinutes, setBreakMinutes,
+    effectiveFrom, setEffectiveFrom, reason, setReason,
+  };
+}
+
+function WorkTimingSection({ form, disabled }: { form: ReturnType<typeof useWorkTiming>; disabled: boolean }) {
+  const { timing, loadError, changed, problem, start, end, breakMinutes, effectiveFrom, reason } = form;
+  // Until the saved hours arrive there is nothing to edit: they would overwrite it.
+  const locked = disabled || timing === null;
+  const today = todayIso();
+  // Newest first, so the last one after a date is the next to take effect.
+  const upcoming = timing?.history.filter((row) => row.effective_from > today).at(-1);
+  const takesOver = changed && effectiveFrom
+    ? timing?.history.filter((row) => row.effective_from > effectiveFrom).at(-1)
+    : undefined;
 
   return (
     <div className="field-group um-work-timing">
       <span className="modal-label"><Clock3 size={12} /> Work timing</span>
-      <p className="modal-hint">
-        {timing
-          ? `Currently ${clockLabel(timing.current.start)} – ${clockLabel(timing.current.end)} with a ${timing.current.break_minutes}-minute break.`
-          : "Loading…"}
-      </p>
+      {loadError
+        ? <p className="sh-form-error" role="alert">Work timing could not be loaded: {loadError}</p>
+        : (
+          <p className="modal-hint">
+            {timing
+              ? `Currently ${hoursLabel(timing.current)} with a ${timing.current.break_minutes}-minute break.${upcoming ? ` Changes to ${hoursLabel(upcoming.shift)} on ${dayLabel(upcoming.effective_from)}.` : ""}`
+              : "Loading…"}
+          </p>
+        )}
       <div className="um-form-grid">
         <div className="field-group">
           <label className="modal-label" htmlFor="wt-start">Start</label>
-          <TimePicker id="wt-start" value={start} onChange={setStart} disabled={busy} ariaLabel="Work start" />
+          <TimePicker id="wt-start" value={start} onChange={form.setStart} disabled={locked} ariaLabel="Work start" />
         </div>
         <div className="field-group">
           <label className="modal-label" htmlFor="wt-end">End</label>
-          <TimePicker id="wt-end" value={end} onChange={setEnd} disabled={busy} ariaLabel="Work end" />
+          <TimePicker id="wt-end" value={end} onChange={form.setEnd} disabled={locked} ariaLabel="Work end" />
         </div>
         <div className="field-group">
           <label className="modal-label" htmlFor="wt-break">Break (minutes)</label>
-          <input id="wt-break" className="modal-input" type="number" min={0} max={480} value={breakMinutes} onChange={(e) => setBreakMinutes(e.target.value)} disabled={busy} />
+          <input id="wt-break" className="modal-input" type="number" min={0} max={480} value={breakMinutes} onChange={(e) => form.setBreakMinutes(e.target.value)} disabled={locked} />
         </div>
         <div className="field-group">
           <label className="modal-label" htmlFor="wt-from">Effective from</label>
-          <DatePicker id="wt-from" value={effectiveFrom} onChange={setEffectiveFrom} disabled={busy} clearable={false} ariaLabel="Work timing effective date" />
+          <DatePicker id="wt-from" value={effectiveFrom} onChange={form.setEffectiveFrom} disabled={locked} clearable={false} ariaLabel="Work timing effective date" />
         </div>
       </div>
       <div className="field-group">
-        <label className="modal-label" htmlFor="wt-reason">Reason</label>
-        <input id="wt-reason" className="modal-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Royapettah office hours" maxLength={1000} disabled={busy} />
+        <label className="modal-label" htmlFor="wt-reason">Reason (optional)</label>
+        <input id="wt-reason" className="modal-input" value={reason} onChange={(e) => form.setReason(e.target.value)} placeholder="e.g. Royapettah office hours" maxLength={1000} disabled={locked} />
       </div>
-      <div className="um-work-timing-actions">
-        <button type="button" className="db-btn" disabled={invalid || busy} onClick={() => void save()}>
-          {busy ? <Loader2 size={14} className="icon-spin" /> : <Check size={14} />} Save work timing
-        </button>
-        {message && <span className={message.error ? "sh-form-error" : "modal-hint"} role="status">{message.text}</span>}
-      </div>
+      {changed && (
+        <p className={`modal-hint ${problem ? "is-warn" : ""}`} role="status">
+          {problem || `Save will set ${hoursLabel({ start, end })} from ${dayLabel(effectiveFrom)}.`}
+        </p>
+      )}
+      {takesOver && !problem && (
+        <p className="modal-hint is-warn">
+          Only until {dayLabel(takesOver.effective_from)}: {hoursLabel(takesOver.shift)} is already saved from that day and takes over.
+        </p>
+      )}
       {timing && timing.history.length > 0 && (
         <ul className="um-work-timing-history">
           {timing.history.slice(0, 5).map((row) => (
             <li key={row.id}>
-              From {row.effective_from}: {clockLabel(row.shift.start)} – {clockLabel(row.shift.end)}
+              From {dayLabel(row.effective_from)}: {hoursLabel(row.shift)}
               {row.reason ? ` · ${row.reason}` : ""}
             </li>
           ))}
